@@ -1,0 +1,352 @@
+package io.github.yrmuq.seika
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
+import android.telecom.DisconnectCause
+import android.util.Base64
+import androidx.compose.runtime.*
+import androidx.core.telecom.*
+import io.livekit.android.*
+import io.livekit.android.audio.*
+import io.livekit.android.e2ee.E2EEOptions
+import io.livekit.android.events.*
+import io.livekit.android.room.Room
+import io.livekit.android.room.participant.*
+import io.livekit.android.room.track.*
+import io.livekit.android.room.track.screencapture.ScreenCaptureParams
+import java.nio.ByteBuffer
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.*
+
+fun receiveVideo(foreground: Boolean, pip: Boolean, locked: Boolean) =
+    !locked && (foreground || pip)
+
+@SuppressLint("MissingPermission")
+class Calls(val hub: Hub) {
+    private val app = hub.app
+    private val guard = Mutex()
+    private var connection = ""
+    var owner by mutableStateOf<Account?>(null)
+    var chat by mutableStateOf("")
+    var call by mutableStateOf("")
+    var room by mutableStateOf<Room?>(null)
+    var participants by mutableStateOf(listOf<Participant>())
+    var revision by mutableIntStateOf(0)
+    var muted by mutableStateOf(false)
+    var camera by mutableStateOf(false)
+    var sharing by mutableStateOf(false)
+    var minimized by mutableStateOf(false)
+    var pip by mutableStateOf(false)
+    var foreground = false
+    var blocked = false
+    var restoreCamera = false
+    var endpoints by mutableStateOf(listOf<CallEndpointCompat>())
+    var route by mutableStateOf<CallEndpointCompat?>(null)
+    private var control: CallControlScope? = null
+    private var collecting: Job? = null
+    private var phone: Job? = null
+    private var heartbeat: Job? = null
+    private var screenAudio: ScreenAudioCapturer? = null
+    val dsp = Processor()
+    val volumes = mutableStateMapOf<String, Float>()
+    val hidden = mutableStateListOf<String>()
+    private val telecom by lazy {
+        CallsManager(app).apply { registerAppWithTelecom(CallsManager.CAPABILITY_BASELINE) }
+    }
+
+    fun begin(a: Account, id: String, incoming: Incoming? = null) = hub.task {
+        guard.withLock {
+            if (owner != null) {
+                if (incoming == null) return@withLock
+                finishSession()
+            }
+            hub.listening.stop()
+            hub.recorder.stop(true)
+            incoming?.let { hub.alerts.cancelCall(a, it.call) }
+            if (hub.active !== a) hub.choose(a)
+            if (hub.selected != id) hub.open(id)
+            owner = a
+            chat = id
+            connection = uuid()
+            minimized = false
+            hub.background()
+            try {
+                val request =
+                    if (incoming == null) "start?connection=$connection"
+                    else "join?connection=$connection&call=${incoming.call}"
+                val details = a.post("chats/$id/call/$request")
+                call = details.getString("call_id")
+                hub.alerts.service()
+                LiveKit.init(app)
+                val encryption = E2EEOptions()
+                val raw = Base64.decode(details.getString("e2ee_key_b64"), Base64.DEFAULT)
+                check(raw.size == 32 && encryption.keyProvider.rtcKeyProvider.setSharedKey(0, raw))
+                val publish = VideoTrackPublishDefaults(simulcast = false, videoCodec = "h264")
+                val options =
+                    RoomOptions(
+                        e2eeOptions = encryption,
+                        adaptiveStream = false,
+                        dynacast = false,
+                        videoTrackPublishDefaults = publish,
+                        screenShareTrackPublishDefaults = publish,
+                        audioTrackCaptureDefaults =
+                            LocalAudioTrackOptions(noiseSuppression = false),
+                        videoTrackCaptureDefaults =
+                            LocalVideoTrackOptions(
+                                deviceId = hub.config["camera"].ifEmpty { null }
+                            ),
+                    )
+                val r =
+                    LiveKit.create(
+                        app,
+                        options,
+                        LiveKitOverrides(
+                            audioOptions = AudioOptions(audioHandler = NoAudioHandler())
+                        ),
+                    )
+                room = r
+                collecting =
+                    hub.scope.launch {
+                        r.events.collect { event ->
+                            if (r !== room) return@collect
+                            if (event is RoomEvent.Disconnected) hub.task { end() }
+                            else {
+                                update()
+                                subscribe()
+                            }
+                        }
+                    }
+                r.connect(details.getString("livekit_url"), details.getString("livekit_token"))
+                val name = incoming?.name ?: hub.chat?.title(a.uid) ?: "Seika"
+                phone = hub.task {
+                    val attr =
+                        CallAttributesCompat(
+                            name,
+                            Uri.fromParts("seika", id, null),
+                            if (incoming != null) CallAttributesCompat.DIRECTION_INCOMING
+                            else CallAttributesCompat.DIRECTION_OUTGOING,
+                            callCapabilities = 0,
+                        )
+                    telecom.addCall(
+                        attr,
+                        onAnswer = {},
+                        onDisconnect = { hub.task { end() } },
+                        onSetActive = {},
+                        onSetInactive = {},
+                    ) {
+                        control = this
+                        launch {
+                            if (incoming != null) answer(CallAttributesCompat.CALL_TYPE_AUDIO_CALL)
+                            else setActive()
+                        }
+                        launch { availableEndpoints.collect { endpoints = it } }
+                        launch { currentCallEndpoint.collect { route = it } }
+                        launch { isMuted.collect { if (room === r && it != muted) mic(!it) } }
+                    }
+                }
+                check(r.localParticipant.setMicrophoneEnabled(true))
+                audio()
+                a.post("chats/$id/call/connected?connection=$connection")
+                update()
+                subscribe()
+                heartbeat =
+                    hub.scope.launch {
+                        while (isActive) {
+                            delay(25000)
+                            runCatching {
+                                    a.post("chats/$id/call/connected?connection=$connection")
+                                }
+                                .onFailure {
+                                    if (it is retrofit2.HttpException && it.code() in 400..499)
+                                        hub.task { end() }
+                                }
+                        }
+                    }
+            } catch (e: Exception) {
+                finishSession()
+                throw e
+            }
+        }
+    }
+
+    private fun update() {
+        val r = room ?: return
+        participants = r.remoteParticipants.values.toList() + r.localParticipant
+        revision++
+    }
+
+    fun audio() {
+        dsp.update(hub.config)
+        val local = room?.localParticipant ?: return
+        val mic = local.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
+        val mix = screenAudio
+        mic?.setAudioBufferCallback(
+            if (mix == null) dsp
+            else
+                object : AudioBufferCallback {
+                    override fun onBuffer(
+                        buffer: ByteBuffer,
+                        audioFormat: Int,
+                        channelCount: Int,
+                        sampleRate: Int,
+                        bytesRead: Int,
+                        captureTimeNs: Long,
+                    ): Long {
+                        dsp.onBuffer(
+                            buffer,
+                            audioFormat,
+                            channelCount,
+                            sampleRate,
+                            bytesRead,
+                            captureTimeNs,
+                        )
+                        return mix.onBuffer(
+                            buffer,
+                            audioFormat,
+                            channelCount,
+                            sampleRate,
+                            bytesRead,
+                            captureTimeNs,
+                        )
+                    }
+                }
+        )
+    }
+
+    fun select(endpoint: CallEndpointCompat) = hub.task { control?.requestEndpointChange(endpoint) }
+
+    fun subscribe() {
+        val visible = receiveVideo(foreground, pip, blocked)
+        room?.remoteParticipants?.values?.forEach { p ->
+            val uid = p.identity?.value.orEmpty()
+            p.trackPublications.values.filterIsInstance<RemoteTrackPublication>().forEach { pub ->
+                val wanted =
+                    when (pub.source) {
+                        Track.Source.SCREEN_SHARE,
+                        Track.Source.SCREEN_SHARE_AUDIO -> visible && uid !in hidden
+                        Track.Source.CAMERA -> visible
+                        else -> true
+                    }
+                if (pub.isDesired != wanted) pub.setSubscribed(wanted)
+                (pub.track as? RemoteAudioTrack)?.setVolume((volumes[uid] ?: 1f).toDouble())
+            }
+        }
+    }
+
+    fun screenLocked(value: Boolean) {
+        blocked = value
+        if (value) {
+            if (camera) {
+                restoreCamera = true
+                cam(false)
+            }
+            share(null)
+        } else if (restoreCamera && foreground) {
+            restoreCamera = false
+            cam(true)
+        }
+        subscribe()
+    }
+
+    fun mic(enabled: Boolean) = hub.task {
+        if (room?.localParticipant?.setMicrophoneEnabled(enabled) == true) {
+            muted = !enabled
+            audio()
+        }
+    }
+
+    fun cam(enabled: Boolean): Job = hub.task {
+        if (enabled && blocked) return@task
+        camera = enabled
+        hub.alerts.service()
+        try {
+            camera = room?.localParticipant?.setCameraEnabled(enabled) == true && enabled
+            if (camera && blocked) cam(false)
+            update()
+        } catch (e: Exception) {
+            camera = false
+            throw e
+        } finally {
+            hub.alerts.service()
+        }
+    }
+
+    fun flip() {
+        (room?.localParticipant?.getTrackPublication(Track.Source.CAMERA)?.track
+                as? LocalVideoTrack)
+            ?.switchCamera()
+    }
+
+    private val projection = Mutex()
+
+    fun share(data: Intent?): Job = hub.task {
+        projection.withLock {
+            val p = room?.localParticipant ?: return@withLock
+            if (data != null && !blocked) {
+                val params =
+                    ScreenCaptureParams(
+                        data,
+                        onStop = { hub.scope.launch { if (sharing) share(null) } },
+                    )
+                sharing = p.setScreenShareEnabled(true, params)
+                if (sharing && hub.config.flag("screenAudio")) {
+                    screenAudio =
+                        ScreenAudioCapturer.createFromScreenShareTrack(
+                            p.getTrackPublication(Track.Source.SCREEN_SHARE)?.track
+                        )
+                    audio()
+                }
+                if (blocked) share(null)
+            } else if (sharing) {
+                sharing = false
+                screenAudio?.releaseAudioResources()
+                screenAudio = null
+                audio()
+                p.setScreenShareEnabled(false)
+            }
+            update()
+        }
+    }
+
+    fun stopRemote(uid: String, direct: Boolean) = hub.task {
+        if (direct) owner?.post("chats/$chat/call/stop-screen/$uid?call=$call")
+        else {
+            if (!hidden.remove(uid)) hidden.add(uid)
+            subscribe()
+        }
+    }
+
+    suspend fun end() = guard.withLock { finishSession() }
+
+    private suspend fun finishSession() {
+        val a = owner ?: return
+        heartbeat?.cancel()
+        collecting?.cancel()
+        screenAudio?.releaseAudioResources()
+        screenAudio = null
+        room?.disconnect()
+        room?.release()
+        room = null
+        runCatching { control?.disconnect(DisconnectCause(DisconnectCause.LOCAL)) }
+        phone?.cancel()
+        control = null
+        endpoints = emptyList()
+        route = null
+        val path = "chats/$chat/call/leave?connection=$connection&call=$call"
+        val joined = call.isNotEmpty()
+        call = ""
+        chat = ""
+        owner = null
+        participants = emptyList()
+        volumes.clear()
+        hidden.clear()
+        camera = false
+        muted = false
+        sharing = false
+        restoreCamera = false
+        hub.background()
+        if (joined) runCatching { a.post(path) }
+        hub.reload()
+    }
+}

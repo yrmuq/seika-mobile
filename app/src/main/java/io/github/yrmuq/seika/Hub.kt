@@ -1,0 +1,458 @@
+package io.github.yrmuq.seika
+
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.compose.runtime.*
+import androidx.lifecycle.ViewModel
+import androidx.room.Room
+import androidx.work.*
+import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.*
+import okhttp3.*
+import org.json.JSONArray
+
+class Seika : Application() {
+    lateinit var hub: Hub
+
+    override fun onCreate() {
+        super.onCreate()
+        hub = Hub(this)
+        hub.start()
+    }
+}
+
+val Context.hub
+    get() = (applicationContext as Seika).hub
+
+data class Incoming(val account: Account, val chat: String, val call: String, val name: String)
+
+class Hub(val app: Application) {
+    val nonce by lazy {
+        val prefs = app.getSharedPreferences("intents", Context.MODE_PRIVATE)
+        prefs.getString("nonce", null)
+            ?: uuid().also { prefs.edit().putString("nonce", it).apply() }
+    }
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val vault = Vault(app)
+    val config = Settings(app, scope)
+    val db = Room.databaseBuilder(app, Store::class.java, "seika.db").build().cache()
+    val listening = Listening(this)
+    val recorder = Voice(this)
+    val calls = Calls(this)
+    val alerts = Alerts(this)
+    var accounts by mutableStateOf(emptyList<Account>())
+    var active by mutableStateOf<Account?>(null)
+    var chats by mutableStateOf(emptyList<Obj>())
+    var selected by mutableStateOf("")
+    var messages by mutableStateOf(emptyList<Obj>())
+    var incoming by mutableStateOf<Incoming?>(null)
+    var error by mutableStateOf("")
+    var writing by mutableStateOf("")
+    var visible by mutableStateOf(false)
+    var locked by mutableStateOf(false)
+    var ready by mutableStateOf(false)
+    var unread by mutableStateOf(mapOf<String, Int>())
+    private val sockets = mutableMapOf<String, WebSocket>()
+    private val jobs = mutableMapOf<String, Job>()
+    private val sending = Mutex()
+    private var typing: Job? = null
+    private var listJob: Job? = null
+    private var syncJob: Job? = null
+    private var lastRead = ""
+    var chatRevision by mutableIntStateOf(0)
+    val chat
+        get() = chats.firstOrNull { it.id == selected }
+
+    fun start() = scope.launch {
+        config.load()
+        locked = config.hasPin()
+        accounts = withContext(Dispatchers.IO) { vault.all().map { Account(it, vault) } }
+        choose(accounts.firstOrNull { it.key == config["active"] } ?: accounts.firstOrNull())
+        ready = true
+        background()
+        accounts.forEach { a -> task { flush(a) } }
+        accounts
+            .filter { config.mode(it) == "firebase" }
+            .forEach { FirebaseMode.enable(this@Hub, it) }
+        WorkManager.getInstance(app)
+            .enqueueUniquePeriodicWork(
+                "cache",
+                ExistingPeriodicWorkPolicy.KEEP,
+                PeriodicWorkRequestBuilder<Cleanup>(24, TimeUnit.HOURS).build(),
+            )
+    }
+
+    fun task(block: suspend () -> Unit) = scope.launch {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error =
+                when (e) {
+                    is retrofit2.HttpException -> "[SEIKA-MOB-1001] HTTP ${e.code()}"
+                    is java.io.IOException -> "[SEIKA-MOB-1002] " + t("Connection failed")
+                    else -> "[SEIKA-MOB-1003] " + t("Operation failed")
+                }
+        }
+    }
+
+    fun choose(a: Account?) {
+        open("")
+        listJob?.cancel()
+        active = a
+        chats = emptyList()
+        config["active"] = a?.key.orEmpty()
+        if (a != null)
+            listJob = task {
+                db.get(a.key, "chats")?.let { chats = JSONArray(it).objects() }
+                reload()
+            }
+    }
+
+    fun login(server: String, session: Obj) {
+        val old = accounts.find {
+            it.server == server && it.uid == session.getJSONObject("user").id
+        }
+        if (old != null) disconnect(old)
+        val a =
+            Account(session.put("server", server).put("installation", old?.key ?: uuid()), vault)
+        task {
+            a.persist()
+            accounts = accounts.filterNot { it === old } + a
+            choose(a)
+            background()
+        }
+    }
+
+    fun logout(a: Account) = task {
+        if (calls.owner === a) calls.end()
+        disconnect(a)
+        runCatching { a.request("push/device?installation_id=${a.key}", "DELETE") }
+        runCatching { a.post("auth/logout", json("refresh_token" to a.data.str("refresh_token"))) }
+        a.forget()
+        accounts = accounts - a
+        choose(accounts.firstOrNull())
+        db.purge(a.key)
+        withContext(Dispatchers.IO) {
+            File(app.filesDir, a.key).deleteRecursively()
+            File(app.cacheDir, a.key).deleteRecursively()
+        }
+        background()
+    }
+
+    fun open(id: String) {
+        syncJob?.cancel()
+        selected = id
+        messages = emptyList()
+        lastRead = ""
+        writing = ""
+        val a = active ?: return
+        if (id.isEmpty()) return
+        syncJob = task {
+            db.get(a.key, "history/$id")?.let { messages = JSONArray(it).objects() }
+            if (selected == id && active === a) sync()
+        }
+    }
+
+    fun reload() {
+        val a = active ?: return
+        listJob = task {
+            val generation = ++chatRevision
+            val list = a.list("chats")
+            if (chatRevision != generation) return@task
+            if (active !== a) return@task
+            chats = list
+            unread = unread + (a.key to list.sumOf { it.optInt("unread_count") })
+            db.put(Local(a.key, "chats", JSONArray(list).toString()))
+        }
+    }
+
+    fun sync(older: Boolean = false) {
+        val chat = selected.ifBlank {
+            return
+        }
+        val a = active ?: return
+        val before = if (older) messages.firstOrNull()?.id else null
+        syncJob?.cancel()
+        syncJob = task {
+            val latest =
+                a.list("chats/$chat/messages?limit=100" + (before?.let { "&before=$it" } ?: ""))
+            if (selected != chat || active !== a) return@task
+            messages =
+                if (older) (latest + messages).distinctBy { it.id }
+                else if (latest.size == 100) messages.filter { it.id < latest.first().id } + latest
+                else latest
+            db.put(Local(a.key, "history/$chat", JSONArray(messages.takeLast(250)).toString()))
+        }
+    }
+
+    fun read(id: String) {
+        val a = active ?: return
+        val chat = selected
+        if (id <= lastRead || id.isBlank() || chat.isBlank() || !visible || locked) return
+        lastRead = id
+        task {
+            try {
+                a.post("chats/$chat/read?through=$id")
+                if (chat == selected && a === active && messages.lastOrNull()?.id == id)
+                    alerts.dismiss(a, chat)
+                reload()
+            } catch (e: Exception) {
+                if (chat == selected && lastRead == id) lastRead = ""
+                throw e
+            }
+        }
+    }
+
+    fun staging(a: Account) = File(app.filesDir, a.key).apply { mkdirs() }
+
+    suspend fun attach(a: Account, uri: Uri): Obj =
+        withContext(Dispatchers.IO) {
+            val cr = app.contentResolver
+            val name =
+                cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use {
+                        if (it.moveToFirst()) it.getString(0) else null
+                    }
+                    ?.substringAfterLast('/')
+                    ?.takeUnless { it.isBlank() || it in listOf(".", "..") } ?: "file"
+            require(!name.contains('\u0000'))
+            val file = File(File(staging(a), uuid()).apply { mkdirs() }, name)
+            try {
+                cr.openInputStream(uri)!!.use { input ->
+                    file.outputStream().use { out -> input.copyTo(out) }
+                }
+                localAttachment(file)
+            } catch (e: Exception) {
+                file.delete()
+                throw e
+            }
+        }
+
+    fun localAttachment(file: File) =
+        json("filename" to file.name, "size_bytes" to file.length(), "local" to file.absolutePath)
+
+    suspend fun enqueue(a: Account, chat: String, draft: Obj) {
+        val slot = "out/${System.currentTimeMillis()}/${uuid()}"
+        db.put(Local(a.key, slot, draft.put("chat", chat).toString()))
+        db.delete(a.key, "draft/$chat")
+        WorkManager.getInstance(app)
+            .enqueueUniqueWork(
+                "send/${a.key}",
+                ExistingWorkPolicy.APPEND_OR_REPLACE,
+                OneTimeWorkRequestBuilder<Outbox>()
+                    .setInputData(workDataOf("account" to a.key))
+                    .setConstraints(
+                        Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+                    )
+                    .build(),
+            )
+    }
+
+    suspend fun flush(a: Account) = sending.withLock {
+        for (row in db.queue(a.key)) {
+            if (a.removed) break
+            val draft = Obj(row.value)
+            val chat = draft.getString("chat")
+            val files = draft.items("attachments")
+            val ids = files.map { f ->
+                f.id.ifBlank {
+                    val file = File(f.getString("local"))
+                    require(file.canonicalFile.startsWith(staging(a)))
+                    val id = a.upload(chat, file).getString("id")
+                    f.put("id", id)
+                    db.put(row.copy(value = draft.toString()))
+                    id
+                }
+            }
+            val edit = draft.str("edit")
+            val route = "chats/$chat/messages" + if (edit.isEmpty()) "" else "/$edit"
+            val body =
+                json(
+                    "content" to draft.str("content"),
+                    "attachment_ids" to JSONArray(ids),
+                    "reply_to" to draft.optString("reply_to").takeIf { it.isNotBlank() },
+                )
+            a.request(route, if (edit.isBlank()) "POST" else "PATCH", body)
+            db.delete(a.key, row.slot)
+            files.map { it.str("local") }.filter { it.isNotBlank() }.forEach { File(it).delete() }
+            withContext(Dispatchers.Main) {
+                if (a === active) {
+                    reload()
+                    if (chat == selected) sync()
+                }
+            }
+        }
+    }
+
+    fun background() {
+        for (a in accounts) {
+            if (visible || config.mode(a) == "websocket" || calls.owner === a) connect(a)
+            else disconnect(a)
+        }
+        alerts.service()
+    }
+
+    private fun disconnect(a: Account) {
+        jobs.remove(a.key)?.cancel()
+        sockets.remove(a.key)?.cancel()
+    }
+
+    private fun connect(a: Account) {
+        if (jobs[a.key]?.isActive == true) return
+        jobs[a.key] = scope.launch {
+            var wait = 1000L
+            while (isActive && !a.removed) {
+                val done = CompletableDeferred<Int>()
+                val ws =
+                    a.socket(
+                        object : WebSocketListener() {
+                            override fun onOpen(webSocket: WebSocket, response: Response) {
+                                scope.launch {
+                                    if (a === active) {
+                                        reload()
+                                        sync()
+                                    }
+                                }
+                                wait = 1000
+                            }
+
+                            override fun onFailure(
+                                webSocket: WebSocket,
+                                t: Throwable,
+                                response: Response?,
+                            ) {
+                                done.complete(response?.code ?: 0)
+                            }
+
+                            override fun onClosing(
+                                webSocket: WebSocket,
+                                code: Int,
+                                reason: String,
+                            ) {
+                                done.complete(code)
+                            }
+
+                            override fun onMessage(webSocket: WebSocket, text: String) {
+                                scope.launch {
+                                    val obj = runCatching { Obj(text) }.getOrNull() ?: return@launch
+                                    event(
+                                        a,
+                                        obj.str("type"),
+                                        obj.optJSONObject("payload") ?: return@launch,
+                                    )
+                                }
+                            }
+                        }
+                    )
+                sockets[a.key] = ws
+                val why = done.await()
+                ws.cancel()
+                if (why == 401) runCatching { a.refresh() }
+                delay(wait)
+                wait = (wait * 2).coerceAtMost(60000)
+            }
+        }
+    }
+
+    fun event(a: Account, type: String, p: Obj) {
+        if (a.removed) return
+        val id = p.str("chat_id")
+        val current = a === active && selected == id
+        when (type) {
+            "call.stop_screen" ->
+                if (calls.owner === a && calls.call == p.str("call_id")) calls.share(null)
+            "call.ringing" -> alerts.ring(a, id, p.str("call_id"), p.str("caller_name"))
+            "call.answered",
+            "call.ended" -> {
+                alerts.cancelCall(a, p.str("call_id"))
+                if (type == "call.ended" && calls.owner === a && calls.call == p.str("call_id"))
+                    task { calls.end() }
+            }
+            "chat.typing" -> {
+                if (current) {
+                    writing = p.str("action")
+                    typing?.cancel()
+                    typing = scope.launch {
+                        delay(4500)
+                        writing = ""
+                    }
+                }
+                return
+            }
+            "chat.read" -> if (p.str("user_id") == a.uid) alerts.dismiss(a, id)
+            "message.created" ->
+                if (p.str("sender_user_id") != a.uid && p.optJSONObject("call_history") == null) {
+                    alerts.message(a, id, p.id)
+                }
+        }
+        if (a === active) {
+            reload()
+            if (current && (type.startsWith("message.") || type.startsWith("call."))) sync()
+        } else
+            task {
+                unread = unread + (a.key to a.list("chats").sumOf { it.optInt("unread_count") })
+            }
+    }
+}
+
+class Outbox(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val hub = applicationContext.hub
+        while (!hub.ready) delay(100)
+        val a =
+            hub.accounts.find { it.key == inputData.getString("account") }
+                ?: return Result.success()
+        return try {
+            hub.flush(a)
+            Result.success()
+        } catch (e: java.io.IOException) {
+            Result.retry()
+        } catch (e: retrofit2.HttpException) {
+            if (e.code() >= 500 || e.code() in listOf(408, 429)) Result.retry()
+            else {
+                hub.error = "[SEIKA-MOB-1004] " + t("Message pending")
+                Result.failure()
+            }
+        } catch (e: Exception) {
+            hub.error = "[SEIKA-MOB-1004] " + t("Message pending")
+            Result.failure()
+        }
+    }
+}
+
+class Cleanup(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val h = applicationContext.hub
+        while (!h.ready) delay(100)
+        h.accounts.forEach { a ->
+            val days = h.config.number("days", 30)
+            val limit = h.config.number("gb", 5).toLong() * 1024 * 1024 * 1024
+            var total = 0L
+            File(applicationContext.cacheDir, a.key)
+                .listFiles()
+                ?.sortedByDescending { it.lastModified() }
+                ?.forEach {
+                    total += it.length()
+                    if (
+                        (days > 0 &&
+                            it.lastModified() < System.currentTimeMillis() - days * 86400000L) ||
+                            (limit > 0 && total > limit)
+                    )
+                        it.delete()
+                }
+        }
+        return Result.success()
+    }
+}
+
+class MobileModel : ViewModel() {
+    var settings by mutableStateOf(false)
+    var adding by mutableStateOf(false)
+    var find by mutableStateOf(false)
+}

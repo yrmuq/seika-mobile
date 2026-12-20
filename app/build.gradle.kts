@@ -1,0 +1,74 @@
+plugins {
+    id("com.android.application") version "9.2.1"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.3.21"
+    id("com.google.devtools.ksp") version "2.3.9"
+}
+
+android {
+    namespace = "io.github.yrmuq.seika"
+    compileSdk = 37
+    defaultConfig {
+        applicationId = namespace
+        minSdk = 34
+        targetSdk = 37
+        versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toInt() ?: 1
+        versionName = rootProject.file("VERSION").readText().trim()
+        ndk { abiFilters += providers.gradleProperty("abi").getOrElse("arm64-v8a") }
+    }
+    flavorDimensions += "services"
+    productFlavors {
+        create("full") { dimension = "services" }
+        create("foss") {
+            dimension = "services"
+            applicationIdSuffix = ".foss"
+        }
+    }
+    buildTypes {
+        create("dev") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".dev"
+            matchingFallbacks += "release"
+        }
+        debug { applicationIdSuffix = ".debug" }
+    }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    sourceSets["main"].assets.srcDir("../languages")
+    packaging { resources.excludes += setOf("META-INF/INDEX.LIST", "META-INF/DEPENDENCIES") }
+}
+
+dependencies {
+    implementation(platform("androidx.compose:compose-bom:2026.03.00"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended:1.7.8")
+    implementation("androidx.activity:activity-compose:1.12.4")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
+    implementation("androidx.core:core-telecom:1.0.1")
+    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.room:room-runtime:2.8.4")
+    ksp("androidx.room:room-compiler:2.8.4")
+    implementation("androidx.datastore:datastore-preferences:1.2.1")
+    implementation("androidx.work:work-runtime-ktx:2.11.1")
+    implementation("io.coil-kt.coil3:coil-compose:3.4.0")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.4.0")
+    implementation("com.squareup.retrofit2:retrofit:3.0.0")
+    implementation("io.livekit:livekit-android:2.32.0")
+    implementation("org.commonmark:commonmark:0.25.0")
+    implementation("org.jsoup:jsoup:1.21.2")
+    implementation("org.unifiedpush.android:connector:3.3.6")
+    "fullImplementation"("com.google.firebase:firebase-messaging:25.0.1")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
+}
+
+configurations.configureEach {
+    // LiveKit ships the full protobuf runtime, which already exposes the lite API.
+    exclude(group = "com.google.protobuf", module = "protobuf-javalite")
+}

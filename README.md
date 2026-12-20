@@ -1,1 +1,69 @@
-# seika-mobile
+<div align="center">
+
+<img src="assets/logo.webp" alt="Seika" width="96">
+
+# Seika Mobile
+
+[![License](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+
+</div>
+
+---
+
+> [!NOTE]
+> The Android client is under active development. Use **Settings → Dev → Reset** to remove experimental size overrides. Back up unsent drafts before clearing application data.
+
+---
+
+Seika Mobile is a Kotlin and Jetpack Compose client for [Seika Server](https://github.com/yrmuq/seika-server). It runs natively on Android and manages separate sessions for accounts on different servers.
+
+## Features
+
+- Direct chats, groups, bots, replies, attachments and persistent drafts.
+- Voice notes, encrypted LiveKit calls, camera and screen sharing.
+- WebSocket delivery by default, optional UnifiedPush and optional Firebase in Full.
+- System, dark and light themes, Material You and adjustable interface sizes.
+
+---
+
+<details>
+<summary><h2>Controls &amp; Configuration</h2></summary>
+
+Input | Action
+--- | ---
+Hold Send | Record a voice note. Slide up to lock recording or left to cancel.
+Release Send | Attach the recording for review.
+Tap Send | Send the draft including its attachments.
+Hold a message | Open the context menu.
+Tap the About logo five times | Show or hide Dev settings.
+Tap your avatar | Switch or add an account.
+
+Allow microphone access before recording. Android requests consent for each new projection. Locking the phone ends local screen sharing.
+
+</details>
+
+---
+
+## Installation &amp; Usage
+
+Use Android 14 or newer on ARM64. Install the signed development APK from the GitHub development draft if you have draft access. Full is the standard test package. The optional FOSS build has its own application ID. Sign in with an HTTPS server address and an authenticator code. Configure delivery per account under **Settings → Notifications**.
+
+See the [server configuration notes](https://github.com/yrmuq/seika-server/blob/dev/docs/mobile.md) for push prerequisites.
+
+---
+
+## License &amp; Attribution
+
+[GNU General Public License v3](LICENSE)
+
+Component | Upstream | License | Integration Details
+--- | --- | --- | ---
+AndroidX | [androidx/androidx](https://github.com/androidx/androidx) | Apache-2.0 | Compose, Room, WorkManager, Telecom, DataStore and biometrics
+LiveKit Android | [livekit/client-sdk-android](https://github.com/livekit/client-sdk-android) | Apache-2.0 | Calls and media
+OkHttp | [square/okhttp](https://github.com/square/okhttp) | Apache-2.0 | HTTP and WebSocket transport
+Retrofit | [square/retrofit](https://github.com/square/retrofit) | Apache-2.0 | API requests
+Coil | [coil-kt/coil](https://github.com/coil-kt/coil) | Apache-2.0 | Image loading
+CommonMark | [commonmark/commonmark-java](https://github.com/commonmark/commonmark-java) | BSD-2-Clause | Markdown parsing
+jsoup | [jhy/jsoup](https://github.com/jhy/jsoup) | MIT | Inert HTML formatting
+Firebase Messaging | [firebase/firebase-android-sdk](https://github.com/firebase/firebase-android-sdk) | Apache-2.0 | Optional delivery in Full
+UnifiedPush | [UnifiedPush/android-connector](https://codeberg.org/UnifiedPush/android-connector) | Apache-2.0 | Distributor integration

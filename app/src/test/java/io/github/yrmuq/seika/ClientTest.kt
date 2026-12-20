@@ -1,0 +1,81 @@
+package io.github.yrmuq.seika
+
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import org.junit.Assert.*
+import org.junit.Test
+
+class ClientTest {
+    @Test
+    fun backgroundSubscription() {
+        for (active in listOf(false, true)) for (pip in listOf(false, true)) {
+            assertFalse(receiveVideo(active, pip, true))
+            assertEquals(active || pip, receiveVideo(active, pip, false))
+        }
+    }
+
+    @Test
+    fun secureOrigin() {
+        assertEquals("https://chat.example:444", origin("chat.example:444/"))
+        listOf(
+                "http://server",
+                "https://user:pass@server",
+                "https://site/a",
+                "https://site/?token=x",
+                "https://site/#x",
+            )
+            .forEach {
+                assertTrue(runCatching { origin(it) }.isFailure)
+            }
+    }
+
+    @Test
+    fun voiceContract() {
+        assertTrue(voice(json("filename" to "voice-123.ogg")))
+        assertFalse(voice(json("filename" to "archive.ogg")))
+        assertFalse(voice(json("filename" to "voice-123.ogg.pdf")))
+    }
+
+    @Test
+    fun safeLinks() {
+        val video = "zYx_54-0aAb"
+        val expected = "https://i.ytimg.com/vi/$video/hqdefault.jpg"
+        assertEquals(expected, preview("https://youtu.be/$video?t=600"))
+        assertEquals(expected, preview("https://YouTube.com/watch?v=$video"))
+        assertEquals(expected, preview("https://www.youtube.com/shorts/$video"))
+        assertNull(preview("https://youtu.be.fake/$video"))
+        assertFalse(web("javascript:alert(1)"))
+        assertFalse(web("https://user@site/path"))
+    }
+
+    @Test
+    fun sound() {
+        val pcm = ByteBuffer.allocateDirect(6).order(ByteOrder.nativeOrder())
+        pcm.putShort(0, 20000)
+        pcm.putShort(2, -20000)
+        pcm.putShort(4, 100)
+        Processor().apply { gain = 2f }.process(pcm, 4)
+        assertEquals(32767, pcm.getShort(0).toInt())
+        assertEquals(-32768, pcm.getShort(2).toInt())
+        assertEquals(100, pcm.getShort(4).toInt())
+    }
+
+    @Test
+    fun catalogs() {
+        fun read(name: String) =
+            File("../languages/$name.ini")
+                .readLines()
+                .filter { it.firstOrNull()?.isDigit() == true }
+                .map {
+                    val row = it.split(" = ")
+                    assertEquals(3, row.size)
+                    assertTrue(row.last().isNotBlank())
+                    row.take(2)
+                }
+        val en = read("English")
+        assertTrue(en.size > 120)
+        assertEquals(en.size, en.distinctBy { it.first() }.size)
+        assertEquals(en, read("Russian"))
+    }
+}

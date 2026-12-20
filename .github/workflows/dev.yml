@@ -1,0 +1,169 @@
+name: Android development
+on:
+  push:
+    branches: [dev]
+    paths-ignore:
+      - .github/**
+      - README.md
+      - docs/**
+      - chit/**
+      - assets/**
+      - .trivyignore.yaml
+      - renovate.json
+      - VERSION
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+    inputs:
+      include_foss:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      revision: ${{ steps.plan.outputs.revision }}
+      targets: ${{ steps.plan.outputs.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: yrmuq/.github
+          path: shared-ci
+          ref: main
+          persist-credentials: false
+      - id: plan
+        env:
+          MODE: ${{ github.event_name == 'pull_request' && 'check' || 'dev' }}
+        run: python3 shared-ci/ci/project.py plan
+  apk:
+    needs: plan
+    if: needs.plan.outputs.targets != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      checksum: ${{ steps.hash.outputs.value }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: yrmuq/.github
+          path: shared-ci
+          ref: ${{ needs.plan.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          java-version: '21'
+          distribution: temurin
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        with:
+          cache-provider: basic
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+      - run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
+      - run: python3 shared-ci/ci/project.py run check apk
+        env:
+          FOSS: ${{ inputs.include_foss || false }}
+      - id: hash
+        run: echo "value=$(cd dist && sha256sum -- *.apk | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.ref == 'refs/heads/dev'
+        with:
+          name: unsigned
+          path: dist/*.apk
+          retention-days: 1
+  emulator:
+    needs: plan
+    if: needs.plan.outputs.targets != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          java-version: '21'
+          distribution: temurin
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: |
+          sudo chown "$(id -u)" /dev/kvm
+          sdkmanager 'emulator' 'platform-tools' 'platforms;android-37.0' 'build-tools;36.0.0' 'system-images;android-35;google_apis;x86_64'
+          bash packaging/smoke.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: login-screens
+          path: login-*.png
+  sign:
+    needs: [apk, emulator]
+    if: github.ref == 'refs/heads/dev' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: unsigned
+          path: raw
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: sdkmanager 'build-tools;36.0.0'
+      - env:
+          KEY: ${{ secrets.ANDROID_DEV_KEYSTORE }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_DEV_PASSWORD }}
+          EXPECTED: ${{ needs.apk.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          test "$(cd raw && sha256sum -- *.apk | sha256sum | cut -d' ' -f1)" = "$EXPECTED"
+          mkdir dist
+          file=$(mktemp "$RUNNER_TEMP/key.XXXXXX")
+          trap 'rm -f "$file"' EXIT
+          printf %s "$KEY" | base64 -d > "$file"
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          for apk in raw/*.apk; do
+            output="dist/$(basename "$apk")"
+            "$signer" sign --ks "$file" --ks-key-alias seika-dev --ks-pass env:STORE_PASSWORD --v4-signing-enabled false --out "$output" "$apk"
+            "$signer" verify --print-certs "$output" | grep -Fx "Signer #1 certificate SHA-256 digest: 389a2025115f1e029f7cb2a69d407fc479b1947a5a9de72334e52e1bb5c17366"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signed
+          path: dist/*.apk
+          retention-days: 2
+  draft:
+    needs: [plan, sign]
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    concurrency: seika-mobile-draft
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: yrmuq/.github
+          path: shared-ci
+          ref: ${{ needs.plan.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: signed
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          FOSS: ${{ inputs.include_foss || false }}
+        run: |
+          python3 -I - <<'PY'
+          import os, sys
+          sys.path.insert(0,'shared-ci/ci')
+          from assets import dev, read
+          project = read()
+          if os.environ['FOSS'] == 'true':
+              project['assets'].append('Seika-foss-arm64-v8a.apk')
+          dev(project, 'upload')
+          PY

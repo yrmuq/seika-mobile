@@ -1,0 +1,23 @@
+# Generic artifact contract until the shared CI has a standalone Android profile.
+profile: library
+name: Seika
+id: io.github.yrmuq.seika
+ecosystem: gradle
+architectures: [x86_64, aarch64]
+formats: [apk]
+versions: [VERSION]
+inputs:
+  - gradle/wrapper/gradle-wrapper.properties
+  - gradle/wrapper/gradle-wrapper.jar
+  - gradlew
+  - gradle.properties
+  - settings.gradle.kts
+  - app/build.gradle.kts
+  - app/src/main/AndroidManifest.xml
+  - app/src/full/AndroidManifest.xml
+  - packaging/apk.sh
+  - packaging/smoke.sh
+commands:
+  check: ./gradlew :app:testFullDebugUnitTest
+  apk: sh packaging/apk.sh
+assets: [Seika-arm64-v8a.apk]
