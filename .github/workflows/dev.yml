@@ -70,7 +70,7 @@ jobs:
       - run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
       - run: python3 shared-ci/ci/project.py run check apk
         env:
-          FOSS: ${{ inputs.include_foss || false }}
+          FOSS: ${{ inputs.include_foss || (github.event_name == 'push' && contains(github.event.head_commit.message, '[include-foss]')) }}
       - id: hash
         run: echo "value=$(cd dist && sha256sum -- *.apk | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -156,7 +156,7 @@ jobs:
           path: dist
       - env:
           GH_TOKEN: ${{ github.token }}
-          FOSS: ${{ inputs.include_foss || false }}
+          FOSS: ${{ inputs.include_foss || (github.event_name == 'push' && contains(github.event.head_commit.message, '[include-foss]')) }}
         run: |
           python3 -I - <<'PY'
           import os, sys

@@ -259,13 +259,51 @@ fun Conversation(h: Hub, a: Account, id: String) {
                 if (messages.size >= 100)
                     item { TextButton({ h.sync(true) }) { Text(t("Earlier messages")) } }
             }
-            if (list.firstVisibleItemIndex > 0)
+            val showLatest by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 } }
+            if (showLatest)
                 FilledIconButton(
                     { scope.launch { list.animateScrollToItem(0) } },
                     Modifier.align(Alignment.BottomCenter),
                 ) {
                     Icon(Icons.Default.ArrowDownward, t("Latest"))
                 }
+        }
+        val pending by
+            remember(a.key, id) {
+                    h.db.pending(a.key).map { rows ->
+                        rows.mapNotNull { row ->
+                            val data = Obj(row.value)
+                            if (data.str("chat") != id) null else row to data
+                        }
+                    }
+                }
+                .collectAsState(emptyList())
+        if (pending.isNotEmpty()) {
+            val (row, body) = pending.first()
+            val failed = body.has("failure")
+            var cancel by remember(row.slot) { mutableStateOf(false) }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        t("Message pending") + " · " + pending.size,
+                        color = if (failed) Red else LocalContentColor.current,
+                        fontSize = s.metric("time").sp,
+                    )
+                    Text(
+                        body.str("content").ifBlank {
+                            body.items("attachments").firstOrNull()?.str("filename").orEmpty()
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Tool(Icons.Default.Refresh, "Retry sending") { h.task { h.flush(a, retry = true) } }
+                Tool(Icons.Default.Close, "Cancel") { cancel = true }
+            }
+            if (cancel) Confirm(t("Cancel sending"), { cancel = false }) { h.discard(a, row) }
         }
         if (d.loaded) {
             if (d.reply.isNotEmpty() || d.edit.isNotEmpty())
@@ -336,7 +374,10 @@ fun Conversation(h: Hub, a: Account, id: String) {
                                 if (d.text.isBlank() && d.files.isEmpty()) mic {} else d.send()
                             }
                             if (short == null && !rec.recording && !d.busy) {
-                                if (h.app.checkSelfPermission(RECORD_AUDIO) != 0) {
+                                if (
+                                    h.app.checkSelfPermission(RECORD_AUDIO) !=
+                                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                                ) {
                                     mic {}
                                     return@awaitEachGesture
                                 }
@@ -681,7 +722,8 @@ fun web(raw: String) = runCatching {
     java.net.URI(raw).let {
         it.host != null && it.rawUserInfo == null && it.scheme in listOf("https", "http")
     }
-}.getOrDefault(false)
+}
+    .getOrDefault(false)
 
 fun preview(raw: String): String? {
     if (!web(raw)) return null

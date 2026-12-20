@@ -73,6 +73,17 @@ interface Cache {
         "SELECT * FROM Local WHERE account=:account AND slot LIKE 'out/%' ORDER BY slot"
     )
     suspend fun queue(account: String): List<Local>
+
+    @androidx.room.Query(
+        "SELECT * FROM Local WHERE account=:account AND slot LIKE 'out/%' ORDER BY slot"
+    )
+    fun pending(account: String): kotlinx.coroutines.flow.Flow<List<Local>>
+
+    @androidx.room.Transaction
+    suspend fun stage(row: Local, chat: String) {
+        put(row)
+        delete(row.account, "draft/$chat")
+    }
 }
 
 @Database(entities = [Local::class], version = 1, exportSchema = false)
@@ -169,6 +180,7 @@ class Account(val data: Obj, private val vault: Vault) {
 
     @Volatile private var access = data.str("access_token")
     @Volatile var removed = false
+    val sending = Mutex()
     private val lock = Mutex()
     private val client =
         transport

@@ -3,10 +3,22 @@ package io.github.yrmuq.seika
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
 
 class ClientTest {
+    @Test
+    fun queuedFailureClassification() {
+        fun http(code: Int) =
+            retrofit2.HttpException(retrofit2.Response.error<Any>(code, "".toResponseBody()))
+        assertEquals("413", permanentFailure(http(413)))
+        assertEquals("file", permanentFailure(java.io.FileNotFoundException()))
+        assertNull(permanentFailure(http(429)))
+        assertNull(permanentFailure(http(502)))
+        assertNull(permanentFailure(java.net.SocketTimeoutException()))
+    }
+
     @Test
     fun backgroundSubscription() {
         for (active in listOf(false, true)) for (pip in listOf(false, true)) {

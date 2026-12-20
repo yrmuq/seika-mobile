@@ -69,8 +69,38 @@ class Main : FragmentActivity() {
                         primaryContainer = Color(0xffd5e4ff),
                     )
             val model: MobileModel = viewModel()
+            val autoPip =
+                h.calls.owner != null && !h.calls.minimized && !h.locked && s.flag("pip", true)
+            val layout = androidx.compose.ui.platform.LocalConfiguration.current
+            LaunchedEffect(autoPip, layout.screenWidthDp, layout.screenHeightDp) {
+                if (
+                    !packageManager.hasSystemFeature(
+                        android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE
+                    )
+                )
+                    return@LaunchedEffect
+                val rect = android.graphics.Rect()
+                window.decorView.getGlobalVisibleRect(rect)
+                val params =
+                    PictureInPictureParams.Builder()
+                        .setAutoEnterEnabled(autoPip)
+                        .setAspectRatio(android.util.Rational(16, 9))
+                if (!rect.isEmpty) params.setSourceRectHint(rect)
+                setPictureInPictureParams(params.build())
+            }
             val mic = permission(RECORD_AUDIO)
             val notify = rememberLauncherForActivityResult(RequestPermission()) {}
+            LaunchedEffect(h.ready, h.locked) {
+                if (
+                    h.ready &&
+                        !h.locked &&
+                        pending?.action == Intent.ACTION_MAIN &&
+                        h.active != null &&
+                        checkSelfPermission(POST_NOTIFICATIONS) !=
+                            android.content.pm.PackageManager.PERMISSION_GRANTED
+                )
+                    notify.launch(POST_NOTIFICATIONS)
+            }
             LaunchedEffect(h.ready, h.locked, pending) {
                 if (!h.ready || h.locked) return@LaunchedEffect
                 val i = pending
@@ -90,7 +120,7 @@ class Main : FragmentActivity() {
                             ?.let { inc ->
                                 mic { if (h.incoming === inc) h.calls.begin(a, id, inc) }
                             }
-                } else if (a == null && h.active != null) notify.launch(POST_NOTIFICATIONS)
+                }
             }
             MaterialTheme(
                 colorScheme = palette,
@@ -205,21 +235,9 @@ class Main : FragmentActivity() {
         super.onStop()
     }
 
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        val c = hub.calls
-        if (c.owner != null && !c.minimized && !hub.locked && hub.config.flag("pip", true))
-            runCatching {
-                enterPictureInPictureMode(
-                    PictureInPictureParams.Builder()
-                        .setAspectRatio(android.util.Rational(16, 9))
-                        .build()
-                )
-            }
-    }
-
     override fun onPictureInPictureModeChanged(value: Boolean, config: Configuration) {
         super.onPictureInPictureModeChanged(value, config)
+        if (!value && !hub.visible && hub.config.hasPin()) hub.locked = true
         hub.calls.pip = value
         hub.calls.foreground = !value && hub.visible
         hub.calls.subscribe()
@@ -236,7 +254,8 @@ fun permission(name: String): ((() -> Unit) -> Unit) {
             callback = null
         }
     return { action ->
-        if (ctx.checkSelfPermission(name) == 0) action()
+        if (ctx.checkSelfPermission(name) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+            action()
         else {
             callback = action
             request.launch(name)

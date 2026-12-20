@@ -298,7 +298,7 @@ fun Preferences(h: Hub, a: Account, close: () -> Unit) {
                         }) {
                             Text(t("Clear cache"))
                         }
-                        Button({ h.task { h.flush(a) } }) { Text(t("Retry sending")) }
+                        Button({ h.task { h.flush(a, retry = true) } }) { Text(t("Retry sending")) }
                     }
                     "About" -> {
                         var count by remember { mutableIntStateOf(0) }
@@ -366,7 +366,8 @@ fun Developer(h: Hub) {
                 t(k.replace("_", " ").replaceFirstChar { it.uppercase() }),
                 Modifier.weight(1f),
                 fontSize = s.metric("menu").sp,
-                color = if (v != d) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                color =
+                    if (v != d) MaterialTheme.colorScheme.primary else LocalContentColor.current,
             )
             var draft by remember(v) { mutableStateOf(v.toString()) }
             androidx.compose.foundation.text.BasicTextField(

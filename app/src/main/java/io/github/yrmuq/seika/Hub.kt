@@ -58,7 +58,7 @@ class Hub(val app: Application) {
     var unread by mutableStateOf(mapOf<String, Int>())
     private val sockets = mutableMapOf<String, WebSocket>()
     private val jobs = mutableMapOf<String, Job>()
-    private val sending = Mutex()
+
     private var typing: Job? = null
     private var listJob: Job? = null
     private var syncJob: Job? = null
@@ -102,6 +102,10 @@ class Hub(val app: Application) {
     }
 
     fun choose(a: Account?) {
+        if (active !== a) {
+            listening.stop()
+            recorder.stop(true)
+        }
         open("")
         listJob?.cancel()
         active = a
@@ -131,6 +135,8 @@ class Hub(val app: Application) {
 
     fun logout(a: Account) = task {
         if (calls.owner === a) calls.end()
+        listening.stop()
+        recorder.stop(true)
         disconnect(a)
         runCatching { a.request("push/device?installation_id=${a.key}", "DELETE") }
         runCatching { a.post("auth/logout", json("refresh_token" to a.data.str("refresh_token"))) }
@@ -239,8 +245,7 @@ class Hub(val app: Application) {
 
     suspend fun enqueue(a: Account, chat: String, draft: Obj) {
         val slot = "out/${System.currentTimeMillis()}/${uuid()}"
-        db.put(Local(a.key, slot, draft.put("chat", chat).toString()))
-        db.delete(a.key, "draft/$chat")
+        db.stage(Local(a.key, slot, draft.put("chat", chat).toString()), chat)
         WorkManager.getInstance(app)
             .enqueueUniqueWork(
                 "send/${a.key}",
@@ -254,38 +259,67 @@ class Hub(val app: Application) {
             )
     }
 
-    suspend fun flush(a: Account) = sending.withLock {
-        for (row in db.queue(a.key)) {
-            if (a.removed) break
-            val draft = Obj(row.value)
-            val chat = draft.getString("chat")
-            val files = draft.items("attachments")
-            val ids = files.map { f ->
-                f.id.ifBlank {
-                    val file = File(f.getString("local"))
-                    require(file.canonicalFile.startsWith(staging(a)))
-                    val id = a.upload(chat, file).getString("id")
-                    f.put("id", id)
-                    db.put(row.copy(value = draft.toString()))
-                    id
+    fun discard(a: Account, row: Local) = task {
+        a.sending.withLock {
+            val value = db.get(a.key, row.slot) ?: return@withLock
+            if (!row.slot.startsWith("out/")) return@withLock
+            db.delete(a.key, row.slot)
+            withContext(Dispatchers.IO) {
+                for (file in Obj(value).items("attachments")) {
+                    val path = file.str("local")
+                    if (path.isNotBlank() && File(path).canonicalFile.startsWith(staging(a)))
+                        File(path).delete()
                 }
             }
-            val edit = draft.str("edit")
-            val route = "chats/$chat/messages" + if (edit.isEmpty()) "" else "/$edit"
-            val body =
-                json(
-                    "content" to draft.str("content"),
-                    "attachment_ids" to JSONArray(ids),
-                    "reply_to" to draft.optString("reply_to").takeIf { it.isNotBlank() },
-                )
-            a.request(route, if (edit.isBlank()) "POST" else "PATCH", body)
-            db.delete(a.key, row.slot)
-            files.map { it.str("local") }.filter { it.isNotBlank() }.forEach { File(it).delete() }
-            withContext(Dispatchers.Main) {
-                if (a === active) {
-                    reload()
-                    if (chat == selected) sync()
+        }
+    }
+
+    suspend fun flush(a: Account, retry: Boolean = false) =
+        a.sending.withLock {
+            for (row in db.queue(a.key)) {
+                if (a.removed) break
+                val draft = Obj(row.value)
+                if (!retry && draft.has("failure")) continue
+                draft.remove("failure")
+                try {
+                    deliver(a, row, draft)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    val failure = permanentFailure(e) ?: throw e
+                    db.put(row.copy(value = draft.put("failure", failure).toString()))
+                    error = "[SEIKA-MOB-1004] " + t("Message pending")
                 }
+            }
+        }
+
+    private suspend fun deliver(a: Account, row: Local, draft: Obj) {
+        val chat = draft.getString("chat")
+        val files = draft.items("attachments")
+        val ids = files.map { f ->
+            f.id.ifBlank {
+                val file = File(f.getString("local"))
+                require(file.canonicalFile.startsWith(staging(a)))
+                val id = a.upload(chat, file).getString("id")
+                f.put("id", id)
+                db.put(row.copy(value = draft.toString()))
+                id
+            }
+        }
+        val edit = draft.str("edit")
+        val route = "chats/$chat/messages" + if (edit.isEmpty()) "" else "/$edit"
+        val body =
+            json(
+                "content" to draft.str("content"),
+                "attachment_ids" to JSONArray(ids),
+                "reply_to" to draft.optString("reply_to").takeIf { it.isNotBlank() },
+            )
+        a.request(route, if (edit.isBlank()) "POST" else "PATCH", body)
+        db.delete(a.key, row.slot)
+        files.map { it.str("local") }.filter { it.isNotBlank() }.forEach { File(it).delete() }
+        withContext(Dispatchers.Main) {
+            if (a === active) {
+                reload()
+                if (chat == selected) sync()
             }
         }
     }
@@ -400,6 +434,16 @@ class Hub(val app: Application) {
             }
     }
 }
+
+fun permanentFailure(e: Exception): String? =
+    when (e) {
+        is java.io.FileNotFoundException -> "file"
+        is retrofit2.HttpException ->
+            if (e.code() in 400..499 && e.code() !in listOf(408, 429)) e.code().toString() else null
+        is IllegalArgumentException,
+        is org.json.JSONException -> "draft"
+        else -> null
+    }
 
 class Outbox(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
