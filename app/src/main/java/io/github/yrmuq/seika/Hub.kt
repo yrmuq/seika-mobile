@@ -47,6 +47,7 @@ class Hub(val app: Application) {
     var accounts by mutableStateOf(emptyList<Account>())
     var active by mutableStateOf<Account?>(null)
     var chats by mutableStateOf(emptyList<Obj>())
+    var ownBots by mutableStateOf(emptyList<Obj>())
     var selected by mutableStateOf("")
     var messages by mutableStateOf(emptyList<Obj>())
     var incoming by mutableStateOf<Incoming?>(null)
@@ -110,6 +111,7 @@ class Hub(val app: Application) {
         listJob?.cancel()
         active = a
         chats = emptyList()
+        ownBots = emptyList()
         config["active"] = a?.key.orEmpty()
         if (a != null)
             listJob = task {
@@ -187,6 +189,7 @@ class Hub(val app: Application) {
                 if (active !== a || chatRevision != generation) return@task
             }
             chats = list
+            ownBots = runCatching { a.list("bots") }.getOrDefault(ownBots)
             unread = unread + (a.key to list.sumOf { it.unreadBadge() })
             db.put(Local(a.key, "chats", JSONArray(list).toString()))
         }
@@ -321,10 +324,15 @@ class Hub(val app: Application) {
         }
         val edit = draft.str("edit")
         val route = "chats/$chat/messages" + if (edit.isEmpty()) "" else "/$edit"
+        val shares =
+            JSONArray(
+                draft.items("shares").map { json("kind" to it.str("kind"), "id" to it.id) }
+            )
         val body =
             json(
                 "content" to draft.str("content"),
                 "attachment_ids" to JSONArray(ids),
+                "shares" to shares,
                 "reply_to" to draft.optString("reply_to").takeIf { it.isNotBlank() },
             )
         a.request(route, if (edit.isBlank()) "POST" else "PATCH", body)

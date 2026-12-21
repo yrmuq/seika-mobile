@@ -44,6 +44,7 @@ class Draft(val h: Hub, val a: Account, val chat: String) {
     var reply by mutableStateOf("")
     var edit by mutableStateOf("")
     var files by mutableStateOf(listOf<Obj>())
+    var shares by mutableStateOf(listOf<Obj>())
     var loaded by mutableStateOf(false)
     var busy by mutableStateOf(false)
     private var last = 0L
@@ -56,6 +57,7 @@ class Draft(val h: Hub, val a: Account, val chat: String) {
             "edit" to edit,
             "reply_to" to reply,
             "attachments" to JSONArray(files),
+            "shares" to JSONArray(shares),
         )
 
     suspend fun load() {
@@ -68,6 +70,7 @@ class Draft(val h: Hub, val a: Account, val chat: String) {
         reply = obj.str("reply_to")
         edit = obj.str("edit")
         files = obj.items("attachments")
+        shares = obj.items("shares")
     }
 
     fun change(value: String) {
@@ -109,8 +112,20 @@ class Draft(val h: Hub, val a: Account, val chat: String) {
         }
     }
 
+    fun addShare(obj: Obj) {
+        if (shares.none { it.str("kind") == obj.str("kind") && it.id == obj.id }) {
+            shares = shares + obj
+            save()
+        }
+    }
+
+    fun removeShare(obj: Obj) {
+        shares = shares - obj
+        save()
+    }
+
     fun send() {
-        if (busy || !loaded || (files.isEmpty() && text.isBlank())) return
+        if (busy || !loaded || (files.isEmpty() && shares.isEmpty() && text.isBlank())) return
         busy = true
         val body = data()
         h.task {
@@ -314,7 +329,8 @@ fun Conversation(h: Hub, a: Account, id: String) {
                     )
                     Text(
                         body.str("content").ifBlank {
-                            body.items("attachments").firstOrNull()?.str("filename").orEmpty()
+                            body.items("attachments").firstOrNull()?.str("filename")
+                                ?: body.items("shares").firstOrNull()?.str("name").orEmpty()
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -342,8 +358,41 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         d.save()
                     }
                 }
-            if (d.files.isNotEmpty())
+            if (d.files.isNotEmpty() || d.shares.isNotEmpty())
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    d.shares.forEach { card ->
+                        Box(Modifier.padding(5.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            ) {
+                                Row(
+                                    Modifier.padding(start = 10.dp, end = 34.dp, top = 8.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Avatar(a, card, card.str("name"), 30)
+                                    Column {
+                                        Text(card.str("name"), fontWeight = FontWeight.Medium, maxLines = 1)
+                                        Text(
+                                            t(if (card.str("kind") == "group") "Group" else "Bot"),
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                            IconButton(
+                                { d.removeShare(card) },
+                                Modifier.align(Alignment.TopEnd)
+                                    .background(Red, CircleShape)
+                                    .size(24.dp),
+                            ) {
+                                Icon(Icons.Default.Close, t("Remove"), Modifier.size(14.dp), tint = Color.White)
+                            }
+                        }
+                    }
                     d.files.forEach { f ->
                         Box(Modifier.width(232.dp).padding(5.dp)) {
                             Media(h, a, f, true)
@@ -358,11 +407,85 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         }
                     }
                 }
+            val shareGroups = remember(h.chats, a.uid) { shareableGroups(h.chats, a.uid) }
+            val shareBots = h.ownBots
+            var plusMenu by remember { mutableStateOf(false) }
+            var pickShare by remember { mutableStateOf("") }
+            if (pickShare.isNotEmpty()) {
+                val isGroup = pickShare == "group"
+                val choices = if (isGroup) shareGroups else shareBots
+                AlertDialog(
+                    onDismissRequest = { pickShare = "" },
+                    title = { Text(t(if (isGroup) "Choose group" else "Choose bot")) },
+                    text = {
+                        Column(Modifier.heightIn(max = 360.dp).elasticScroll()) {
+                            for (item in choices) {
+                                val title = item.str("name").ifBlank { t("Group") }
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clickable {
+                                            d.addShare(
+                                                json(
+                                                    "kind" to pickShare,
+                                                    "id" to item.id,
+                                                    "name" to title,
+                                                    "username" to item.str("username"),
+                                                    "avatar_url" to item.str("avatar_url"),
+                                                )
+                                            )
+                                            pickShare = ""
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Avatar(a, item, title, 34)
+                                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = { TextButton({ pickShare = "" }) { Text(t("Cancel")) } },
+                )
+            }
             Row(
                 Modifier.fillMaxWidth().padding(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Tool(Icons.Default.AttachFile, "Attach") { pick.launch(arrayOf("*/*")) }
+                Box {
+                    Tool(Icons.Default.Add, "Attach") {
+                        if (shareGroups.isEmpty() && shareBots.isEmpty()) pick.launch(arrayOf("*/*"))
+                        else plusMenu = true
+                    }
+                    DropdownMenu(plusMenu, { plusMenu = false }) {
+                        if (shareGroups.isNotEmpty())
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Default.Group, null) },
+                                text = { Text(t("Group")) },
+                                onClick = {
+                                    plusMenu = false
+                                    pickShare = "group"
+                                },
+                            )
+                        if (shareBots.isNotEmpty())
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Default.SmartToy, null) },
+                                text = { Text(t("Bot")) },
+                                onClick = {
+                                    plusMenu = false
+                                    pickShare = "bot"
+                                },
+                            )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.AttachFile, null) },
+                            text = { Text(t("File")) },
+                            onClick = {
+                                plusMenu = false
+                                pick.launch(arrayOf("*/*"))
+                            },
+                        )
+                    }
+                }
                 val rec = h.recorder
                 if (rec.recording) {
                     Tool(Icons.Default.Delete, "Cancel", Red) { rec.stop(true) }
@@ -392,7 +515,8 @@ fun Conversation(h: Hub, a: Account, id: String) {
                             start.consume()
                             val short = withTimeoutOrNull(350) { waitForUpOrCancellation() != null }
                             if (short == true) {
-                                if (d.text.isBlank() && d.files.isEmpty()) mic {} else d.send()
+                                if (d.text.isBlank() && d.files.isEmpty() && d.shares.isEmpty()) mic {}
+                                else d.send()
                             }
                             if (short == null && !rec.recording && !d.busy) {
                                 if (
@@ -432,7 +556,8 @@ fun Conversation(h: Hub, a: Account, id: String) {
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        if (d.text.isBlank() && d.files.isEmpty()) Icons.Default.Mic
+                        if (d.text.isBlank() && d.files.isEmpty() && d.shares.isEmpty())
+                            Icons.Default.Mic
                         else Icons.Default.Send,
                         t("Send"),
                         tint = MaterialTheme.colorScheme.primary,
@@ -510,6 +635,7 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                 }
                 if (text.isNotBlank()) Formatted(h, text)
                 for (f in m.items("attachments")) Media(h, a, f, false)
+                for (card in m.items("shares")) ShareCard(h, a, m.id, card)
                 for (b in m.items("buttons")) {
                     var ask by remember { mutableStateOf(false) }
                     fun act() {

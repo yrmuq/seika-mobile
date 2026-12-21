@@ -2,19 +2,35 @@ package io.github.yrmuq.seika
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.time.Instant
 import kotlinx.coroutines.delay
 import org.json.JSONArray
@@ -26,6 +42,14 @@ internal fun Obj.muted(now: Long = Instant.now().epochSecond): Boolean {
 
 internal fun Obj.unreadBadge() =
     optInt("unread_count").coerceAtLeast(if (optBoolean("manual_unread")) 1 else 0)
+
+internal fun shareableGroups(chats: List<Obj>, uid: String): List<Obj> =
+    chats.filter {
+        it.str("kind") == "group" &&
+            (!it.optBoolean("is_private", true) ||
+                it.str("governance_mode") == "communist" ||
+                it.str("owner_id") == uid)
+    }
 
 @Composable
 internal fun muteClock(chats: List<Obj>): Long {
@@ -43,44 +67,120 @@ internal fun muteClock(chats: List<Obj>): Long {
 }
 
 @Composable
-internal fun SearchPill(value: String, change: (String) -> Unit, close: (() -> Unit)? = null) {
+internal fun SegmentedPill(
+    labels: List<String>,
+    selected: Int,
+    position: Float = selected.toFloat(),
+    modifier: Modifier = Modifier,
+    onSelect: (Int) -> Unit,
+) {
+    val s = LocalContext.current.hub.config
+    val surface = MaterialTheme.colorScheme.surfaceContainerHigh
+    val pill = MaterialTheme.colorScheme.primaryContainer
+    val count = labels.size.coerceAtLeast(1)
+    Box(
+        modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(surface)
+            .padding(4.dp)
+    ) {
+        Box(
+            Modifier.matchParentSize().drawBehind {
+                val width = size.width / count
+                val x = position.coerceIn(0f, (count - 1).toFloat())
+                drawRoundRect(
+                    pill,
+                    Offset(width * x, 0f),
+                    Size(width, size.height),
+                    CornerRadius(size.height / 2),
+                )
+            }
+        )
+        Row(
+            Modifier.fillMaxWidth().selectableGroup(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            labels.forEachIndexed { i, label ->
+                val active = selected == i
+                Text(
+                    t(label),
+                    Modifier.weight(1f)
+                        .selectable(active, role = Role.Tab) { onSelect(i) }
+                        .heightIn(min = (s.metric("tabs_height") - 8).dp)
+                        .wrapContentHeight(Alignment.CenterVertically),
+                    fontSize = s.metric("tab").sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    color =
+                        if (active) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SearchPill(
+    value: String,
+    change: (String) -> Unit,
+    autofocus: Boolean = true,
+    modifier: Modifier = Modifier.padding(12.dp, 6.dp),
+    close: (() -> Unit)? = null,
+) {
+    val s = LocalContext.current.hub.config
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val currentClose by rememberUpdatedState(close)
-    val color = MaterialTheme.colorScheme.surfaceContainerHigh
-    TextField(
-        value,
-        change,
-        modifier =
-            Modifier.fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp)
-                .focusRequester(focus)
-                .pointerInput(Unit) {
-                    if (currentClose == null) return@pointerInput
-                    var drag = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { drag = 0f },
-                        onDragEnd = { if (drag > 32.dp.toPx()) currentClose?.invoke() },
-                    ) { c, dy ->
-                        c.consume()
-                        drag += dy
-                    }
-                },
-        leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(19.dp)) },
-        placeholder = { Text(t("Search")) },
-        singleLine = true,
-        shape = CircleShape,
-        colors =
-            TextFieldDefaults.colors(
-                focusedContainerColor = color,
-                unfocusedContainerColor = color,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-            ),
-    )
-    LaunchedEffect(Unit) {
-        focus.requestFocus()
-        keyboard?.show()
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(s.metric("tabs_height").dp)
+            .clip(CircleShape)
+            .background(scheme.surfaceContainerHigh)
+            .padding(horizontal = 14.dp)
+            .pointerInput(Unit) {
+                if (currentClose == null) return@pointerInput
+                var drag = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { drag = 0f },
+                    onDragEnd = { if (drag > 32.dp.toPx()) currentClose?.invoke() },
+                ) { c, dy ->
+                    c.consume()
+                    drag += dy
+                }
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(Icons.Default.Search, null, Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (value.isEmpty())
+                Text(
+                    t("Search"),
+                    color = scheme.onSurfaceVariant,
+                    fontSize = s.metric("tab").sp,
+                    maxLines = 1,
+                )
+            BasicTextField(
+                value,
+                change,
+                Modifier.fillMaxWidth().focusRequester(focus),
+                singleLine = true,
+                textStyle = TextStyle(color = scheme.onSurface, fontSize = s.metric("tab").sp),
+                cursorBrush = SolidColor(scheme.primary),
+            )
+        }
+    }
+    LaunchedEffect(autofocus) {
+        if (autofocus) {
+            focus.requestFocus()
+            keyboard?.show()
+        }
     }
 }
 
@@ -112,6 +212,79 @@ internal fun BotField(value: String, label: String, attempt: Int, change: (Strin
                     androidx.compose.ui.graphics.lerp(scheme.outline, Red, strength),
             ),
     )
+}
+
+@Composable
+internal fun ShareCard(h: Hub, a: Account, messageId: String, card: Obj) {
+    val kind = card.str("kind")
+    val isGroup = kind == "group"
+    val exists = card.optBoolean("exists", true)
+    val name = card.str("name").ifBlank { t(if (isGroup) "Group" else "Bot") }
+    val alreadyMember =
+        isGroup && (h.chats.any { it.id == card.id } || card.optBoolean("is_member"))
+    val subtitle =
+        if (!exists) t("Unavailable")
+        else if (isGroup) "${card.optInt("member_count")} ${t("members")} · ${t("Group")}"
+        else "@${card.str("username")} · ${t("Bot")}"
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        Modifier.widthIn(min = 216.dp, max = 286.dp).padding(vertical = 4.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = scheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, scheme.outlineVariant),
+    ) {
+        Row(
+            Modifier.padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Avatar(a, card, name, 40)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    name,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    subtitle,
+                    fontSize = 12.sp,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (exists) {
+                FilledTonalButton(
+                    onClick = {
+                        h.task {
+                            val result =
+                                if (isGroup)
+                                    a.post(
+                                        "chats/${card.id}/join",
+                                        json("from_message_id" to messageId),
+                                    )
+                                else
+                                    a.post(
+                                        "bots/${card.id}/open",
+                                        json("from_message_id" to messageId),
+                                    )
+                            h.reload()
+                            h.open(result.id)
+                        }
+                    },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.height(34.dp),
+                ) {
+                    Text(
+                        t(if (isGroup && !alreadyMember) "Join" else "Open"),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

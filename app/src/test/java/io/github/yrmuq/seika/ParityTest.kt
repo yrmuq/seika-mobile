@@ -8,6 +8,20 @@ import org.junit.Test
 
 class ParityTest {
     @Test
+    fun shareableGroupsRespectPrivacyAndGovernance() {
+        val ownPriv =
+            json("id" to "1", "kind" to "group", "governance_mode" to "owner", "owner_id" to "me", "is_private" to true)
+        val otherPriv =
+            json("id" to "2", "kind" to "group", "governance_mode" to "owner", "owner_id" to "other", "is_private" to true)
+        val commPriv =
+            json("id" to "3", "kind" to "group", "governance_mode" to "communist", "is_private" to true)
+        val otherPub =
+            json("id" to "4", "kind" to "group", "governance_mode" to "owner", "owner_id" to "other", "is_private" to false)
+        val ids = shareableGroups(listOf(ownPriv, otherPriv, commPriv, otherPub), "me").map { it.id }
+        assertEquals(listOf("1", "3", "4"), ids)
+    }
+
+    @Test
     fun manualUnreadKeepsRealCountsAndMuteExpires() {
         val chat = json("manual_unread" to true, "muted_until" to 700)
         assertEquals(1, chat.unreadBadge())

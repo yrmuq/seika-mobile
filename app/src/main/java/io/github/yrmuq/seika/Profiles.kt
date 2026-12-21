@@ -140,13 +140,17 @@ fun BotProfile(h: Hub, a: Account, bot: Obj) {
     }
     for ((field, label) in
         mapOf(
+            "is_private" to "Private",
             "trigger_dm" to "Direct messages",
             "trigger_mentions" to "Mentions",
             "trigger_buttons" to "Buttons",
         )) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(t(label), Modifier.weight(1f))
-            Switch(flags[field] ?: data.optBoolean(field), { flags[field] = it })
+            val defaultVal = field == "is_private"
+            if (field == "is_private")
+                Checkbox(flags[field] ?: data.optBoolean(field, defaultVal), { flags[field] = it })
+            else Switch(flags[field] ?: data.optBoolean(field), { flags[field] = it })
         }
     }
     Button(

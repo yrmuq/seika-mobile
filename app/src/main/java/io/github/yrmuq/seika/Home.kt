@@ -151,7 +151,7 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
         enter = expandVertically() + fadeIn(),
         exit = shrinkVertically() + fadeOut(),
     ) {
-        SearchPill(q, { q = it }, ::closeSearch)
+        SearchPill(q, { q = it }, close = ::closeSearch)
     }
     val scope = rememberCoroutineScope()
     val pages = rememberPagerState { categories.size }
@@ -161,57 +161,13 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
         snapshotFlow { pages.settledPage }.collect { last = categories.getOrNull(it) ?: "All" }
     }
     if (categories.size > 1) {
-        val surface = MaterialTheme.colorScheme.surfaceContainerHigh
-        val pill = MaterialTheme.colorScheme.primaryContainer
-        val count = categories.size
-        Box(
-            Modifier.padding(12.dp, 6.dp)
-                .fillMaxWidth()
-                .clip(CircleShape)
-                .background(surface)
-                .padding(4.dp)
-        ) {
-            Box(
-                Modifier.matchParentSize().drawBehind {
-                    val width = size.width / count
-                    val x =
-                        (pages.currentPage + pages.currentPageOffsetFraction).coerceIn(
-                            0f,
-                            count - 1f,
-                        )
-                    drawRoundRect(
-                        pill,
-                        Offset(width * x, 0f),
-                        Size(width, size.height),
-                        CornerRadius(size.height / 2),
-                    )
-                }
-            )
-            Row(
-                Modifier.fillMaxWidth().selectableGroup(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                categories.forEachIndexed { i, label ->
-                    val active = pages.currentPage == i
-                    Text(
-                        t(label),
-                        Modifier.weight(1f)
-                            .selectable(active, role = Role.Tab) {
-                                scope.launch { pages.animateScrollToPage(i) }
-                            }
-                            .heightIn(min = (s.metric("tabs_height") - 8).dp)
-                            .wrapContentHeight(Alignment.CenterVertically),
-                        fontSize = s.metric("tab").sp,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        color =
-                            if (active) MaterialTheme.colorScheme.onPrimaryContainer
-                            else MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
+        SegmentedPill(
+            categories,
+            pages.currentPage,
+            pages.currentPage + pages.currentPageOffsetFraction,
+            Modifier.padding(12.dp, 6.dp),
+        ) { i ->
+            scope.launch { pages.animateScrollToPage(i) }
         }
     }
     // Reserve exactly one heading above the first row on every page, even with custom fonts.
@@ -458,123 +414,246 @@ private fun ChatRow(
 fun Directory(h: Hub, a: Account, close: () -> Unit) {
     var q by remember { mutableStateOf("") }
     var mode by remember { mutableIntStateOf(0) }
+    var creating by remember { mutableStateOf("") }
     var users by remember { mutableStateOf(listOf<Obj>()) }
+    var groups by remember { mutableStateOf(listOf<Obj>()) }
     var bots by remember { mutableStateOf(listOf<Obj>()) }
-    var title by remember { mutableStateOf("") }
-    var shared by remember { mutableStateOf(false) }
-    val members = remember { mutableStateListOf<String>() }
-    val selected = remember { mutableStateListOf<String>() }
-    var attempt by remember { mutableIntStateOf(0) }
-    var token by remember { mutableStateOf("") }
-    LaunchedEffect(q, mode) {
-        if (mode == 2) return@LaunchedEffect
-        delay(220)
-        runCatching {
-            users = a.list("users?q=" + URLEncoder.encode(q, "UTF-8")).filter { it.id != a.uid }
-        }
-            .onFailure { if (isActive) h.error = t("Search failed") }
-    }
-    LaunchedEffect(mode) {
-        if (mode != 0) runCatching { bots = a.list("bots") }
-    }
     fun open(chat: Obj) {
         h.reload()
         h.open(chat.id)
         close()
     }
+    if (creating == "group") {
+        CreateGroupPage(h, a, { creating = "" }, ::open)
+        return
+    }
+    if (creating == "bot") {
+        CreateBotPage(h, a) { creating = "" }
+        return
+    }
+    LaunchedEffect(q, mode) {
+        delay(200)
+        val encoded = URLEncoder.encode(q, "UTF-8")
+        runCatching {
+            when (mode) {
+                0 -> users = a.list("users?q=$encoded").filter { it.id != a.uid }
+                1 -> groups = a.list("chats/discover?q=$encoded")
+                else -> bots = a.list("bots?include_public=true&q=$encoded")
+            }
+        }
+            .onFailure { if (isActive) h.error = t("Search failed") }
+    }
+    val tabPos by
+        androidx.compose.animation.core.animateFloatAsState(
+            mode.toFloat(),
+            androidx.compose.animation.core.spring(stiffness = 380f),
+        )
     Page(t("Create"), close) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            listOf("Direct Chat", "Group", "Bot").forEachIndexed { i, v ->
-                FilterChip(
-                    i == mode,
-                    {
-                        mode = i
-                        title = ""
-                        q = ""
-                        token = ""
-                        attempt = 0
-                    },
-                    label = { Text(t(v)) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
+        SearchPill(q, { q = it }, autofocus = false, modifier = Modifier)
+        SegmentedPill(listOf("Direct Chat", "Group", "Bot"), mode, tabPos) {
+            mode = it
+            q = ""
         }
-        if (mode == 1) Form(title, "Name") { title = it }
-        if (mode == 2) BotField(title, "Name", attempt) { title = it }
-        if (mode == 1) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(shared, { shared = it })
-                Text(t("Shared governance"))
+        if (mode == 1)
+            Button({ creating = "group" }, Modifier.fillMaxWidth()) { Text(t("Create group")) }
+        if (mode == 2)
+            Button({ creating = "bot" }, Modifier.fillMaxWidth()) { Text(t("Create bot")) }
+        val items =
+            when (mode) {
+                0 -> users
+                1 -> groups
+                else -> bots
             }
-            Button(
-                {
-                    h.task {
-                        open(
-                            a.post(
-                                "chats/group",
-                                json(
-                                    "name" to title,
-                                    "governance_mode" to if (shared) "communist" else "owner",
-                                    "member_ids" to JSONArray(members.toList()),
-                                    "bot_ids" to JSONArray(selected.toList()),
-                                ),
-                            )
-                        )
+        for (item in items) {
+            val isGroup = mode == 1
+            val isBot = mode == 2
+            val title =
+                item.str(if (isGroup || isBot) "name" else "display_name").ifBlank { t("Group") }
+            val sub =
+                if (isGroup)
+                    "${item.optInt("member_count")} ${t("members")} · " +
+                        t(if (item.optBoolean("is_private", true)) "Private" else "Public")
+                else "@" + item.str("username")
+            Row(
+                Modifier.fillMaxWidth()
+                    .clickable {
+                        h.task {
+                            when {
+                                isGroup && item.optBoolean("is_member") -> open(item)
+                                isGroup -> open(a.post("chats/${item.id}/join"))
+                                isBot -> open(a.post("bots/${item.id}/open"))
+                                else -> open(a.post("chats/direct", json("peer_user_id" to item.id)))
+                            }
+                        }
                     }
-                },
-                enabled = title.isNotBlank(),
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(t("Create group"))
+                Avatar(a, item, title, h.config.metric("people_avatar"))
+                Column(Modifier.weight(1f)) {
+                    Text(title, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (isGroup && !item.optBoolean("is_member")) {
+                    Text(t("Join"), color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
+                }
             }
         }
-        if (mode == 2) {
-            BotField(q, "Username", attempt) { q = it }
-            Button({
-                if (title.isBlank() || q.isBlank()) {
+    }
+}
+
+@Composable
+private fun CreateGroupPage(h: Hub, a: Account, back: () -> Unit, onCreated: (Obj) -> Unit) {
+    var title by remember { mutableStateOf("") }
+    var shared by remember { mutableStateOf(false) }
+    var isPrivate by remember { mutableStateOf(true) }
+    var q by remember { mutableStateOf("") }
+    var users by remember { mutableStateOf(listOf<Obj>()) }
+    var bots by remember { mutableStateOf(listOf<Obj>()) }
+    val members = remember { mutableStateListOf<String>() }
+    val selectedBots = remember { mutableStateListOf<String>() }
+    LaunchedEffect(q) {
+        delay(200)
+        val encoded = URLEncoder.encode(q, "UTF-8")
+        runCatching {
+            users = a.list("users?q=$encoded").filter { it.id != a.uid }
+            bots = a.list("bots?include_public=true&q=$encoded")
+        }
+    }
+    Page(t("Create group"), back) {
+        Form(title, "Name") { title = it }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(shared, { shared = it })
+            Text(t("Shared governance"))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(isPrivate, { isPrivate = it })
+            Text(t("Private"))
+        }
+        Button(
+            {
+                h.task {
+                    onCreated(
+                        a.post(
+                            "chats/group",
+                            json(
+                                "name" to title.trim(),
+                                "governance_mode" to if (shared) "communist" else "owner",
+                                "is_private" to isPrivate,
+                                "member_ids" to JSONArray(members.toList()),
+                                "bot_ids" to JSONArray(selectedBots.toList()),
+                            ),
+                        )
+                    )
+                }
+            },
+            Modifier.fillMaxWidth(),
+            enabled = title.isNotBlank(),
+        ) {
+            Text(t("Create group"))
+        }
+        SearchPill(q, { q = it }, autofocus = false, modifier = Modifier)
+        for (person in users + bots) {
+            val bot = person.has("name")
+            val label = person.str(if (bot) "name" else "display_name")
+            val set = if (bot) selectedBots else members
+            Row(
+                Modifier.fillMaxWidth()
+                    .clickable { if (!set.remove(person.id)) set.add(person.id) }
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Avatar(a, person, label, h.config.metric("people_avatar"))
+                Column(Modifier.weight(1f)) {
+                    Text(label)
+                    Text("@" + person.str("username"), fontSize = 12.sp)
+                }
+                Checkbox(person.id in set, null)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreateBotPage(h: Hub, a: Account, back: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var webhook by remember { mutableStateOf("") }
+    var isPrivate by remember { mutableStateOf(true) }
+    var avatar by remember { mutableStateOf<ByteArray?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
+    var token by remember { mutableStateOf("") }
+    var webhookPath by remember { mutableStateOf("") }
+    val pickAvatar =
+        rememberLauncherForActivityResult(GetContent()) { uri ->
+            if (uri != null)
+                h.task {
+                    avatar =
+                        withContext(Dispatchers.IO) {
+                            h.app.contentResolver.openInputStream(uri)!!.use {
+                                it.readNBytes(5242881)
+                            }
+                        }
+                }
+        }
+    Page(t("Create bot"), back) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                Modifier.size(56.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (avatar != null)
+                    AsyncImage(avatar, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                else
+                    Text(
+                        name.trim().ifEmpty { "B" }.take(1).uppercase(),
+                        fontSize = 22.sp,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+            }
+            OutlinedButton({ pickAvatar.launch("image/*") }) { Text(t("Change avatar")) }
+        }
+        BotField(name, "Name", attempt) { name = it }
+        BotField(username, "Username", attempt) { username = it }
+        Form(webhook, "Webhook") { webhook = it }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(isPrivate, { isPrivate = it })
+            Text(t("Private"))
+        }
+        Button(
+            {
+                if (name.isBlank() || username.isBlank()) {
                     attempt++
                     return@Button
                 }
                 h.task {
-                    val result =
-                        a.post("bots", json("username" to q.trim(), "name" to title.trim()))
+                    val body =
+                        json(
+                            "username" to username.trim(),
+                            "name" to name.trim(),
+                            "is_private" to isPrivate,
+                        )
+                    if (webhook.isNotBlank()) body.put("outbound_webhook_url", webhook.trim())
+                    val result = a.post("bots", body)
+                    avatar?.let { runCatching { a.changeAvatar("bots/${result.id}", it) } }
                     token = result.str("api_token")
+                    webhookPath = a.server + result.str("webhook_path")
                     h.reload()
-                    bots = a.list("bots")
                 }
-            }) {
-                Text(t("Create bot"))
-            }
-            if (token.isNotBlank()) SelectionContainer { Text(token) }
-        } else SearchPill(q, { q = it })
-        val items =
-            when (mode) {
-                0 -> users
-                1 -> users + bots
-                else -> bots
-            }
-        for (person in items) {
-            val bot = person.has("name")
-            val title = person.str(if (bot) "name" else "display_name")
-            val set = if (bot) selected else members
-            Row(
-                Modifier.fillMaxWidth().clickable {
-                    if (mode == 1) {
-                        if (!set.remove(person.id)) set.add(person.id)
-                    } else if (!bot)
-                        h.task { open(a.post("chats/direct", json("peer_user_id" to person.id))) }
-                    else h.task { open(a.post("bots/${person.id}/open")) }
-                },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Avatar(a, person, title, h.config.metric("people_avatar"))
-                Column(Modifier.weight(1f)) {
-                    Text(title)
-                    Text("@" + person.str("username"))
-                }
-                if (mode == 1) Checkbox(person.id in set, null)
-            }
+            },
+            Modifier.fillMaxWidth(),
+        ) {
+            Text(t("Create bot"))
         }
+        if (token.isNotBlank()) SelectionContainer { Text(token) }
+        if (webhookPath.isNotBlank()) SelectionContainer { Text(webhookPath, fontSize = 12.sp) }
     }
 }
 
@@ -613,6 +692,34 @@ fun Profile(h: Hub, a: Account, c: Obj, close: () -> Unit) {
         if (group && (shared || c.str("owner_id") == a.uid)) {
             if (!shared) AvatarPicker(h, a, "chats/$chat")
             Membership(h, a, c) { load() }
+            val currentPrivate = c.optBoolean("is_private", true)
+            if (!shared) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        currentPrivate,
+                        { next ->
+                            h.task {
+                                a.request("chats/$chat", "PATCH", json("is_private" to next))
+                                h.reload()
+                            }
+                        },
+                    )
+                    Text(t("Private"))
+                }
+            } else {
+                OutlinedButton({
+                    h.task {
+                        a.post(
+                            "chats/$chat/votes",
+                            json("kind" to "change_privacy", "target_private" to !currentPrivate),
+                        )
+                        load()
+                        h.reload()
+                    }
+                }) {
+                    Text(t(if (currentPrivate) "Make public" else "Make private"))
+                }
+            }
             Form(title, "Name") { title = it }
             Button(
                 {
@@ -634,7 +741,11 @@ fun Profile(h: Hub, a: Account, c: Obj, close: () -> Unit) {
         }
         if (group) {
             for (v in votes) {
-                Text(v.str("kind") + " · " + v.str("status"))
+                val label =
+                    if (v.str("kind") == "change_privacy")
+                        t(if (v.optBoolean("target_private")) "Make private" else "Make public")
+                    else v.str("kind")
+                Text(label + " · " + v.str("status"))
                 fun cast(body: Obj) {
                     h.task {
                         a.post("votes/" + v.id + "/cast", body)
