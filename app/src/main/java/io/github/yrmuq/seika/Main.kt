@@ -75,14 +75,15 @@ class Main : FragmentActivity() {
             LaunchedEffect(s.hasPin()) {
                 setRecentsScreenshotEnabled(!s.hasPin())
             }
+            val ring = h.incoming != null
+            val showOnLock = h.ready && (ring || h.calls.owner != null && !h.calls.minimized)
             SideEffect {
-                val ring = h.incoming != null
                 setTurnScreenOn(ring)
-                setShowWhenLocked(h.ready && (ring || h.calls.owner != null && !h.calls.minimized))
+                setShowWhenLocked(showOnLock)
             }
             val autoPip = h.calls.owner != null && !h.calls.minimized && s.flag("pip", true)
-            val layout = androidx.compose.ui.platform.LocalConfiguration.current
-            LaunchedEffect(autoPip, layout.screenWidthDp, layout.screenHeightDp) {
+            val layout = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+            LaunchedEffect(autoPip, layout) {
                 if (
                     !packageManager.hasSystemFeature(
                         android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE

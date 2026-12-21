@@ -16,7 +16,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.*
@@ -42,7 +41,7 @@ private const val STRONG = BiometricManager.Authenticators.BIOMETRIC_STRONG
 
 @Composable
 private fun fingerprint(h: Hub, setup: Boolean, success: () -> Unit): () -> Unit {
-    val owner = LocalContext.current as androidx.fragment.app.FragmentActivity
+    val owner = LocalActivity.current as androidx.fragment.app.FragmentActivity
     val current by rememberUpdatedState(success)
     val prompt =
         remember(owner) {

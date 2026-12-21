@@ -179,9 +179,9 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
         pages,
         Modifier.fillMaxSize(),
         verticalAlignment = Alignment.Top,
-        key = { categories[it] },
+        key = { categories.getOrNull(it) ?: "removed-$it" },
     ) { page ->
-        val cat = categories[page]
+        val cat = categories.getOrNull(page) ?: return@HorizontalPager
         val sections =
             remember(h.chats, cat, q) {
                 chatSections(

@@ -292,13 +292,25 @@ fun Formatted(h: Hub, raw: String) {
         CardImage(card, only)
         Banner(only, card, false, h.config.metric("link").sp)
     } else {
+        val measurer = rememberTextMeasurer()
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val compact =
+            LocalTextStyle.current.copy(fontSize = (font * .82f).sp, fontWeight = FontWeight.Medium)
         val inline =
             links
                 .mapIndexed { i, url ->
+                    val width =
+                        remember(url, density, measurer, compact) {
+                            val textWidth =
+                                measurer.measure(domain(url), compact, softWrap = false).size.width
+                            with(density) {
+                                (textWidth.toDp() + 27.dp).toSp().value.coerceAtMost(12f * font).sp
+                            }
+                        }
                     i.toString() to
                         InlineTextContent(
                             Placeholder(
-                                (domain(url).length * .52f + 2.3f).coerceAtMost(12f).em,
+                                width,
                                 1.08.em,
                                 PlaceholderVerticalAlign.TextCenter,
                             )
@@ -307,7 +319,7 @@ fun Formatted(h: Hub, raw: String) {
                                 url,
                                 if (only != null) card else loaded(url, allow, false),
                                 true,
-                                (font * .82f).sp,
+                                compact.fontSize,
                             )
                         }
                 }
