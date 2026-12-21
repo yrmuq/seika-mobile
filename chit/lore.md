@@ -2,6 +2,7 @@
 
 ## Required Behavior
 
+- Show one bot token on creation or rotation. A missing token prefix means the owner needs to issue a token before using webhooks.
 - Use native Android UI and media APIs to keep lifecycle, permissions and device routing under platform control.
 - Full defaults to WebSocket. Firebase starts only after opt-in. The FOSS flavor excludes Firebase so a distributor can build without it.
 - Include FOSS in a development draft only by manual request. Before the workflow reaches main, use the [include-foss] marker on an explicitly requested dev build.

@@ -452,7 +452,7 @@ fun Directory(h: Hub, a: Account, close: () -> Unit) {
             Button({
                 h.task {
                     val result = a.post("bots", json("username" to q, "name" to title))
-                    token = result.str("api_token") + "\n" + result.str("signing_secret")
+                    token = result.str("api_token")
                     h.reload()
                     bots = a.list("bots")
                 }

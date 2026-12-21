@@ -163,12 +163,13 @@ fun BotProfile(h: Hub, a: Account, bot: Obj) {
     ) {
         Text(t("Save"))
     }
-    var value by remember { mutableStateOf("") }
+    var value by remember(route) { mutableStateOf("") }
     if (value.isNotEmpty()) SelectionContainer { Text(value) }
     for ((action, label) in
         mapOf(
-            "reroll-token" to "Replace API token",
-            "reroll-secret" to "Replace signing secret",
+            "reroll-token" to
+                (if (value.isEmpty() && data.str("token_prefix").isBlank()) "Issue bot token"
+                else "Replace bot token"),
             "delete" to "Delete bot",
         )) {
         var ask by remember { mutableStateOf(false) }
@@ -180,12 +181,9 @@ fun BotProfile(h: Hub, a: Account, bot: Obj) {
                         a.request(route, "DELETE")
                         h.open("")
                         h.reload()
-                    } else
-                        value =
-                            a.post("$route/$action")
-                                .str(
-                                    if (action == "reroll-token") "api_token" else "signing_secret"
-                                )
+                    } else {
+                        value = a.post("$route/$action").str("api_token")
+                    }
                 }
             }
     }
