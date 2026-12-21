@@ -8,6 +8,16 @@ import org.junit.Test
 
 class ParityTest {
     @Test
+    fun edgeResistance() {
+        assertEquals(0f, elasticDistance(0f, 140f))
+        val first = elasticDistance(50f, 140f)
+        val second = elasticDistance(100f, 140f)
+        assertTrue(first > 0 && second > first && second - first < first)
+        assertEquals(-second, elasticDistance(-100f, 140f))
+        assertTrue(elasticDistance(100000f, 140f) < 140f)
+    }
+
+    @Test
     fun categories() {
         val dm = json("kind" to "direct")
         val bot = json("kind" to "direct", "is_bot_dm" to true)
@@ -108,5 +118,38 @@ class ParityTest {
         assertArrayEquals(byteArrayOf(3, 2, 1, 6, 5, 4), dst.array())
         transformPlane(src, 4, dst, 3, 3, 2, Adjustment(brightness = 101).table(0), false, true)
         assertArrayEquals(byteArrayOf(5, 6, 7, 2, 3, 4), dst.array())
+    }
+
+    @Test
+    fun localCalendar() {
+        val zone = java.time.ZoneId.of("Europe/Berlin")
+        val today = java.time.LocalDate.of(2026, 1, 1)
+        assertEquals("today at 00:01", relativeStamp("2025-12-31T23:01:00Z", today, zone))
+        assertEquals("yesterday at 23:59", relativeStamp("2025-12-31T22:59:00Z", today, zone))
+        assertEquals("30.12.2025 at 23:59", relativeStamp("2025-12-30T22:59:00Z", today, zone))
+        assertEquals("", relativeStamp("invalid", today, zone))
+    }
+
+    @Test
+    fun presenceDoesNotMutateOtherConversations() {
+        val members = org.json.JSONArray().put(json("user_id" to "a", "online" to false))
+        val chat = json("kind" to "direct", "members" to members)
+        val group = json("kind" to "group", "members" to members)
+        val event = json("user_id" to "a", "online" to true, "last_seen_form" to "plural")
+        val next = applyPresence(listOf(chat, group), event)
+        assertSame(group, next[1])
+        assertFalse(chat.items("members").first().optBoolean("online"))
+        val peer = next.first().items("members").first()
+        assertTrue(peer.optBoolean("online"))
+        assertEquals("plural", peer.str("last_seen_form"))
+    }
+
+    @Test
+    fun sizes() {
+        defaults.forEach { (key, value) -> assertTrue(key, value in metricRange(key)) }
+        assertTrue(0 in metricRange("message_footer_gap"))
+        assertTrue(58 in metricRange("chat_row_height"))
+        assertEquals(44, defaults["tabs_height"])
+        assertEquals(64, defaults["chat_header_height"])
     }
 }

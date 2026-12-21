@@ -177,6 +177,8 @@ class Account(val data: Obj, private val vault: Vault) {
     val user
         get() = data.getJSONObject("user")
 
+    var gender by
+        androidx.compose.runtime.mutableStateOf(data.optJSONObject("user")?.str("gender").orEmpty())
     val uid
         get() = user.id
 
@@ -235,6 +237,7 @@ class Account(val data: Obj, private val vault: Vault) {
                                 .string()
                         )
                     for (k in updated.keys()) data.put(k, updated.get(k))
+                    gender = user.str("gender")
                     access = data.getString("access_token")
                     vault.write(key, data)
                 }

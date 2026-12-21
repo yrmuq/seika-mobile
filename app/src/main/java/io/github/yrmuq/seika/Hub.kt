@@ -399,6 +399,16 @@ class Hub(val app: Application) {
         val id = p.str("chat_id")
         val current = a === active && selected == id
         when (type) {
+            "presence.changed" -> {
+                if (a === active) chats = applyPresence(chats, p)
+                return
+            }
+            "profile.updated" -> {
+                a.gender = p.str("gender")
+                a.user.put("gender", a.gender)
+                task { a.persist() }
+                return
+            }
             "call.stop_screen" ->
                 if (calls.owner === a && calls.call == p.str("call_id")) calls.share(null)
             "call.ringing" -> alerts.ring(a, id, p.str("call_id"), p.str("caller_name"))
@@ -492,6 +502,26 @@ class Cleanup(context: Context, params: WorkerParameters) : CoroutineWorker(cont
                 }
         }
         return Result.success()
+    }
+}
+
+fun applyPresence(chats: List<Obj>, event: Obj): List<Obj> {
+    val id = event.str("user_id")
+    if (id.isEmpty() || !event.has("online")) return chats
+    return chats.map { chat ->
+        if (
+            chat.str("kind") != "direct" ||
+                chat.optBoolean("is_bot_dm") ||
+                chat.items("members").none { it.str("user_id") == id }
+        )
+            return@map chat
+        // New JSON objects make the update observable without mutating cached rows.
+        val changed = Obj(chat.toString())
+        val peer = changed.items("members").first { it.str("user_id") == id }
+        for (field in listOf("online", "last_seen_at", "last_seen_form")) {
+            if (event.has(field)) peer.put(field, event.opt(field))
+        }
+        changed
     }
 }
 

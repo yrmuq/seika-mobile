@@ -56,7 +56,7 @@ Allow microphone access before recording. Android requests consent for each new 
 
 ## Installation &amp; Usage
 
-Use Android 14 or newer on ARM64. Install the signed development APK from the GitHub development draft if you have draft access. Full is the standard test package. The optional FOSS build has its own application ID. Sign in with an HTTPS server address and an authenticator code. Configure delivery per account under **Settings → Notifications**.
+Use Android 14 or newer on ARM64. Install the signed development APK from the GitHub development draft if you have draft access. Full is the standard test package. The optional FOSS build has its own application ID. Select a gender when registering. Change it under **Settings → General** to update the Russian last-seen wording in direct chats. Sign in with an HTTPS server address and an authenticator code. Configure delivery per account under **Settings → Notifications**.
 
 See the [server configuration notes](https://github.com/yrmuq/seika-server/blob/dev/docs/mobile.md) for push prerequisites.
 

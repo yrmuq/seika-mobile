@@ -36,14 +36,22 @@ fun Toggle(s: Settings, k: String, label: String, default: Boolean = false) {
     }
 }
 
+val genderOptions = linkedMapOf("male" to "Male", "female" to "Female", "other" to "Other")
+
 @Composable
-fun Choice(label: String, v: String, options: Map<String, String>, change: (String) -> Unit) {
+fun Choice(
+    label: String,
+    v: String,
+    options: Map<String, String>,
+    emptyLabel: String = options.values.first(),
+    change: (String) -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(t(label), Modifier.weight(1f))
         Box {
             TextButton({ menu = true }) {
-                Text(t(options[v] ?: options.values.first()))
+                Text(t(options[v] ?: emptyLabel))
                 Icon(Icons.Default.ArrowDropDown, null)
             }
             DropdownMenu(menu, { menu = false }) {
@@ -155,8 +163,19 @@ fun Preferences(h: Hub, a: Account, close: () -> Unit) {
                             Form(login, "Username") { login = it }
                             var name by remember { mutableStateOf(a.user.str("display_name")) }
                             Form(name, "Name") { name = it }
+                            var gender by remember(a) { mutableStateOf<String?>(null) }
+                            LaunchedEffect(a) {
+                                val original = a.gender
+                                val profile = runCatching { Obj(a.request("users/me")) }.getOrNull()
+                                if (profile != null && a.gender == original)
+                                    a.gender = profile.str("gender")
+                            }
+                            Choice("Gender", gender ?: a.gender, genderOptions, "Select gender") {
+                                gender = it
+                            }
                             if (
-                                (name != a.user.str("display_name") ||
+                                (gender != null && gender != a.gender ||
+                                    name != a.user.str("display_name") ||
                                     login != a.user.str("username")) &&
                                     name.isNotBlank() &&
                                     login.isNotBlank()
@@ -171,10 +190,12 @@ fun Preferences(h: Hub, a: Account, close: () -> Unit) {
                                                     json(
                                                         "display_name" to name,
                                                         "username" to login,
+                                                        "gender" to gender,
                                                     ),
                                                 )
                                             )
                                         a.data.put("user", user)
+                                        a.gender = user.str("gender")
                                         a.persist()
                                         h.reload()
                                         close()
@@ -399,20 +420,31 @@ fun Developer(h: Hub) {
     for ((k, d) in defaults) {
         val v = s.metric(k)
         if (k == "message") Heading(t("Fonts"))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        val changed = v != d
+        val highlight =
+            if (changed) MaterialTheme.colorScheme.primary.copy(alpha = .21f)
+            else androidx.compose.ui.graphics.Color.Transparent
+        Row(
+            Modifier.fillMaxWidth()
+                .background(highlight, androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                .padding(start = 10.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 t(k.replace("_", " ").replaceFirstChar { it.uppercase() }),
                 Modifier.weight(1f),
                 fontSize = s.metric("menu").sp,
                 color =
-                    if (v != d) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                    if (changed) MaterialTheme.colorScheme.onSurface else LocalContentColor.current,
+                fontWeight =
+                    if (changed) androidx.compose.ui.text.font.FontWeight.SemiBold else null,
             )
             var draft by remember(v) { mutableStateOf(v.toString()) }
             androidx.compose.foundation.text.BasicTextField(
                 draft,
                 { input ->
                     draft = input.filter(Char::isDigit).take(4)
-                    draft.toIntOrNull()?.let { if (it >= if (d < 32) 9 else d / 2) s.change(k, it) }
+                    draft.toIntOrNull()?.let { if (it >= metricRange(k).first) s.change(k, it) }
                 },
                 Modifier.width(50.dp),
                 singleLine = true,

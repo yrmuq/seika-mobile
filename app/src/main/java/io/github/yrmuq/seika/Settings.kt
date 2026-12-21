@@ -49,6 +49,12 @@ fun language(context: Context, lang: String) {
 val defaults =
     linkedMapOf(
         "settings_width" to 560,
+        "tabs_height" to 44,
+        "chat_header_height" to 64,
+        "chat_row_height" to 66,
+        "message_footer_gap" to 6,
+        "link_height" to 42,
+        "site_icon" to 22,
         "chat_avatar" to 46,
         "header_avatar" to 40,
         "call_avatar" to 64,
@@ -81,10 +87,21 @@ val defaults =
         "code" to 14,
         "ring" to 15,
         "call_status" to 12,
-        "link" to 15,
+        "link" to 17,
         "composer" to 16,
         "bot_button" to 14,
     )
+
+fun metricRange(k: String): IntRange =
+    when (k) {
+        "tabs_height" -> 32..88
+        "chat_header_height" -> 48..144
+        "chat_row_height" -> 46..180
+        "message_footer_gap" -> 0..40
+        "link_height" -> 26..100
+        "site_icon" -> 12..60
+        else -> defaults.getValue(k).let { (if (it < 32) 9 else it / 2)..it * 2 }
+    }
 
 class Settings(val context: Context, val scope: CoroutineScope) {
     private val map = mutableStateMapOf<String, String>()
@@ -118,11 +135,12 @@ class Settings(val context: Context, val scope: CoroutineScope) {
         }
     }
 
-    fun metric(k: String) = number("dev.$k", defaults.getValue(k))
+    fun metric(k: String) = number("dev.$k", defaults.getValue(k)).coerceIn(metricRange(k))
 
     fun change(k: String, v: Int) {
         val d = defaults.getValue(k)
-        this["dev.$k"] = if (v == d) "" else v.coerceIn(if (d < 32) 9 else d / 2, d * 2).toString()
+        val next = v.coerceIn(metricRange(k))
+        this["dev.$k"] = if (next == d) "" else next.toString()
     }
 
     fun export(): Obj =

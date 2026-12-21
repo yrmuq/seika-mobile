@@ -167,7 +167,10 @@ fun Conversation(h: Hub, a: Account, id: String) {
             q = ""
         } else h.open("")
     }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = s.metric("chat_header_height").dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Tool(Icons.Default.KeyboardArrowLeft, "Back") { h.open("") }
         if (chat != null) {
             val title = chat.title(a.uid)
@@ -201,24 +204,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                                     chat.items("members").size.toString() + " " + t("members")
                                 else if (chat.optBoolean("is_bot_dm")) t("Bot")
                                 else if (peer?.optBoolean("online") == true) t("Online")
-                                else
-                                    peer
-                                        ?.str("last_seen_at")
-                                        ?.takeIf { it.isNotBlank() }
-                                        ?.let { seen ->
-                                            runCatching {
-                                                    t("Last seen") +
-                                                        " " +
-                                                        Instant.parse(seen)
-                                                            .atZone(ZoneId.systemDefault())
-                                                            .format(
-                                                                java.time.format.DateTimeFormatter
-                                                                    .ofPattern("dd.MM HH:mm")
-                                                            )
-                                                }
-                                                .getOrDefault("")
-                                        }
-                                        .orEmpty()
+                                else seenStatus(peer, LocalToday.current)
                         }
                     if (status.isNotEmpty()) Text(status, fontSize = s.metric("status").sp)
                 }
@@ -525,6 +511,7 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                     }
                     if (ask) Confirm(b.str("confirm"), { ask = false }) { act() }
                 }
+                Spacer(Modifier.height(s.metric("message_footer_gap").dp))
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -649,7 +636,12 @@ fun Media(h: Hub, a: Account, f: Obj, local: Boolean) {
         val model by produceState<File?>(null, a, f) { value = runCatching { file() }.getOrNull() }
         Box {
             model?.let { Picture(it) }
-                ?: Text(name, Modifier.padding(bottom = if (local) 0.dp else 52.dp))
+                ?: Text(
+                    name,
+                    Modifier.padding(bottom = if (local) 0.dp else 52.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis,
+                )
             if (!local)
                 Surface(
                     Modifier.align(Alignment.BottomEnd).padding(5.dp),
@@ -671,19 +663,36 @@ fun Media(h: Hub, a: Account, f: Obj, local: Boolean) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                Modifier.weight(1f).alignBy(androidx.compose.ui.layout.LastBaseline),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 Icon(Icons.Default.InsertDriveFile, null, Modifier.size(38.dp))
                 Text(
                     name,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis,
                     fontSize = s.metric("filename").sp,
                     textAlign = TextAlign.Center,
                 )
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            // The 24 dp download glyph ends at y=20. Align that edge to the filename baseline.
+            val inset = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.roundToPx() }
+            val modifier =
+                if (local) Modifier.align(Alignment.CenterVertically)
+                else Modifier.alignBy { it.measuredHeight - inset }
+            Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(size, fontSize = s.metric("bytes").sp)
-                if (!local) Tool(Icons.Default.FileDownload, "Save") { save.launch(name) }
+                if (!local)
+                    Icon(
+                        Icons.Default.FileDownload,
+                        t("Save"),
+                        Modifier.size(32.dp)
+                            .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                save.launch(name)
+                            }
+                            .padding(4.dp),
+                    )
             }
         }
 }

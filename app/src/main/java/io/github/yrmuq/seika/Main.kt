@@ -346,6 +346,7 @@ fun Login(h: Hub, m: MobileModel) {
     var user by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var invite by remember { mutableStateOf("") }
+    var gender by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var register by remember { mutableStateOf(false) }
     var challenge by remember { mutableStateOf<Obj?>(null) }
@@ -362,8 +363,17 @@ fun Login(h: Hub, m: MobileModel) {
             Form(host, "Server") { host = it }
             Form(user, "Username") { user = it }
             Form(password, "Password", true) { password = it }
-            if (register) Form(invite, "Invite code") { invite = it }
-            TextButton({ register = !register }) {
+            if (register) {
+                Choice("Gender", gender, genderOptions, "Select gender") { gender = it }
+                Form(invite, "Invite code") { invite = it }
+            }
+            TextButton(
+                {
+                    register = !register
+                    gender = ""
+                },
+                enabled = !busy,
+            ) {
                 Text(if (register) t("Sign in") else t("Register"))
             }
         } else {
@@ -389,6 +399,7 @@ fun Login(h: Hub, m: MobileModel) {
                                         "username" to user.trim(),
                                         "password" to password,
                                         "invite_code" to invite.ifBlank { null },
+                                        "gender" to gender.takeIf { register },
                                     ),
                                 )
                             password = ""
@@ -410,7 +421,7 @@ fun Login(h: Hub, m: MobileModel) {
                     }
                 }
             },
-            enabled = !busy,
+            enabled = !busy && (step != null || !register || gender in genderOptions),
         ) {
             Text(if (register && step == null) t("Register") else t("Sign in"))
         }
@@ -461,7 +472,7 @@ fun AppPages(h: Hub, a: Account, m: MobileModel) {
                 "preferences" -> Preferences(h, a) { m.settings = false }
                 "create" -> Directory(h, a) { m.find = false }
                 "" -> holder.SaveableStateProvider("home") { Column { Home(h, a, m) } }
-                else -> Conversation(h, a, page)
+                else -> CalendarDay { Conversation(h, a, page) }
             }
         }
     }

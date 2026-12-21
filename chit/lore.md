@@ -10,11 +10,13 @@
 - Releasing the send button after recording stages a voice attachment. Publishing always requires a separate send action.
 - Never request the camera, microphone or projection during startup. Stop local screen capture on lock. Drop incoming video subscriptions in the background without PiP and while locked so audio calls can continue without video traffic.
 - Keep Dev visibility independent from overrides. Export numeric changes only and remove saved values on reset.
-
-- Only show the category selector when there are at least two nonempty categories. Keep section headings separate on All.
+- Only show the category selector when there are at least two nonempty categories. Only All has collapsible section headings. Single categories keep unread chats first and reserve the same space above the first row. Stretch lists at both edges, including when all rows fit on screen.
 - Keep the settings list free of trailing arrows. Each row opens a separate screen.
 - Use the PIN as the fallback for biometric unlock. Never expose the conversation behind the incoming call dialog.
 - Load previews without account credentials. Honor the external images preference for both thumbnails and favicons. Keep authored Markdown and HTML links separate from bare URL badges.
+
+- Require an explicit gender choice at registration. Display grammatical variants only in direct chat presence and derive today and yesterday from local dates.
+- Fit long names by shortening the middle of the visible label. Preserve the full attachment name when saving.
 
 ## External Compatibility Constraints
 

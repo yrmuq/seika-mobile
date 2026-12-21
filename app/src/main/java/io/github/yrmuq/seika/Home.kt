@@ -20,6 +20,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
@@ -161,7 +164,8 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
                             .selectable(active, role = Role.Tab) {
                                 scope.launch { pages.animateScrollToPage(i) }
                             }
-                            .padding(vertical = 11.dp),
+                            .heightIn(min = (s.metric("tabs_height") - 8).dp)
+                            .wrapContentHeight(Alignment.CenterVertically),
                         fontSize = s.metric("tab").sp,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
@@ -175,55 +179,98 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
             }
         }
     }
-    HorizontalPager(
-        pages,
-        Modifier.fillMaxSize(),
-        verticalAlignment = Alignment.Top,
-        key = { categories.getOrNull(it) ?: "removed-$it" },
-    ) { page ->
-        val cat = categories.getOrNull(page) ?: return@HorizontalPager
-        val sections =
-            remember(h.chats, cat, q) {
-                chatSections(
-                    h.chats.filter {
-                        it.title(a.uid).contains(q, true) ||
-                            it.str("last_message_preview").contains(q, true)
-                    },
-                    cat,
-                )
+    // Reserve exactly one heading above the first row on every page, even with custom fonts.
+    val measurer = rememberTextMeasurer()
+    val headingStyle = LocalTextStyle.current
+    val headingHeight =
+        with(LocalDensity.current) {
+            val font = maxOf(s.metric("section"), s.metric("badge"))
+            val textHeight =
+                measurer.measure("Ag", style = headingStyle.copy(fontSize = font.sp)).size.height
+            maxOf(18.dp, textHeight.toDp()) + 12.dp
+        }
+    val platform = LocalViewConfiguration.current
+    val swipes =
+        remember(platform) {
+            object : ViewConfiguration by platform {
+                override val minimumFlingVelocity
+                    get() = platform.minimumFlingVelocity * .65f
+
+                override val touchSlop
+                    get() = platform.touchSlop * .85f
             }
-        LazyColumn(Modifier.fillMaxSize()) {
-            for ((section, chats) in sections) {
-                val folded = a.key + ".fold." + cat + "." + section
-                val hidden = s.flag(folded) && q.isEmpty()
-                item("section-$section") {
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .clickable { s[folded] = (!hidden).toString() }
-                            .padding(14.dp, 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            if (hidden) Icons.Default.ChevronRight else Icons.Default.ExpandMore,
-                            null,
-                            Modifier.size(18.dp),
-                        )
-                        Text(
-                            t(section),
-                            Modifier.weight(1f).padding(start = 6.dp),
-                            fontSize = s.metric("section").sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        val count = chats.sumOf { it.optInt("unread_count") }
-                        if (count > 0)
-                            Text(
-                                count.toString(),
-                                fontSize = s.metric("badge").sp,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
+        }
+    CompositionLocalProvider(LocalViewConfiguration provides swipes) {
+        HorizontalPager(
+            pages,
+            Modifier.fillMaxSize(),
+            flingBehavior =
+                PagerDefaults.flingBehavior(state = pages, snapPositionalThreshold = .14f),
+            verticalAlignment = Alignment.Top,
+            key = { categories.getOrNull(it) ?: "removed-$it" },
+        ) { page ->
+            val cat = categories.getOrNull(page) ?: return@HorizontalPager
+            val sections =
+                remember(h.chats, cat, q) {
+                    chatSections(
+                        h.chats.filter {
+                            it.title(a.uid).contains(q, true) ||
+                                it.str("last_message_preview").contains(q, true)
+                        },
+                        cat,
+                    )
+                }
+            CompositionLocalProvider(LocalViewConfiguration provides platform) {
+                val listState = rememberLazyListState()
+                LazyColumn(
+                    Modifier.fillMaxSize().stretchChatList(listState),
+                    state = listState,
+                    overscrollEffect = null,
+                ) {
+                    if (cat != "All") {
+                        item("category-top") { Spacer(Modifier.height(headingHeight)) }
+                        for (chats in sections.values) {
+                            items(chats, key = { it.id }) { chat -> ChatRow(h, a, chat) }
+                        }
+                        return@LazyColumn
+                    }
+                    for ((section, chats) in sections) {
+                        val folded = a.key + ".fold." + cat + "." + section
+                        val hidden = s.flag(folded) && q.isEmpty()
+                        item("section-$section") {
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .height(headingHeight)
+                                    .clickable { s[folded] = (!hidden).toString() }
+                                    .padding(14.dp, 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    if (hidden) Icons.Default.ChevronRight
+                                    else Icons.Default.ExpandMore,
+                                    null,
+                                    Modifier.size(18.dp),
+                                )
+                                Text(
+                                    t(section),
+                                    Modifier.weight(1f).padding(start = 6.dp),
+                                    fontSize = s.metric("section").sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                val count = chats.sumOf { it.optInt("unread_count") }
+                                if (count > 0)
+                                    Text(
+                                        count.toString(),
+                                        fontSize = s.metric("badge").sp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                            }
+                        }
+                        if (!hidden) items(chats, key = { it.id }) { chat -> ChatRow(h, a, chat) }
                     }
                 }
-                if (!hidden) items(chats, key = { it.id }) { chat -> ChatRow(h, a, chat) }
             }
         }
     }
@@ -268,7 +315,10 @@ fun ChatRow(h: Hub, a: Account, chat: Obj) {
     val group = chat.str("kind") == "group"
     val peer = if (group) chat else chat.peer(a.uid) ?: chat.items("bots").firstOrNull()
     Row(
-        Modifier.fillMaxWidth().clickable { h.open(chat.id) }.padding(14.dp, 10.dp),
+        Modifier.fillMaxWidth()
+            .heightIn(min = s.metric("chat_row_height").dp)
+            .clickable { h.open(chat.id) }
+            .padding(14.dp, ((s.metric("chat_row_height") - 46) / 2).coerceIn(2, 10).dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

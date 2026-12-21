@@ -81,19 +81,29 @@ fun preview(raw: String): String? {
 }
 
 @Composable
-private fun Banner(url: String, media: LinkMedia?, compact: Boolean, font: TextUnit) {
+private fun Banner(
+    url: String,
+    media: LinkMedia?,
+    compact: Boolean,
+    font: TextUnit,
+    height: Int = 0,
+    iconSize: Int = 12,
+) {
     val open = LocalUriHandler.current
     val tone = LocalContentColor.current
     Row(
-        (if (compact) Modifier.fillMaxSize() else Modifier)
+        (if (compact) Modifier.fillMaxSize() else Modifier.heightIn(min = height.dp))
             .clip(RoundedCornerShape(6.dp))
             .background(tone.copy(alpha = .12f))
             .clickable { runCatching { open.openUri(url) } }
-            .padding(horizontal = 5.dp, vertical = if (compact) 0.dp else 5.dp),
+            .padding(
+                horizontal = if (compact) 5.dp else 12.dp,
+                vertical = if (compact) 0.dp else 5.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 7.dp),
     ) {
-        val icon = Modifier.size(if (compact) 12.dp else 16.dp)
+        val icon = Modifier.size(iconSize.dp)
         if (media?.icon != null) AsyncImage(media.icon, null, icon)
         else Icon(Icons.Default.Language, null, icon)
         Text(
@@ -290,7 +300,14 @@ fun Formatted(h: Hub, raw: String) {
     val font = h.config.metric("message")
     if (lone && only != null) {
         CardImage(card, only)
-        Banner(only, card, false, h.config.metric("link").sp)
+        Banner(
+            only,
+            card,
+            false,
+            h.config.metric("link").sp,
+            h.config.metric("link_height"),
+            h.config.metric("site_icon"),
+        )
     } else {
         val measurer = rememberTextMeasurer()
         val density = androidx.compose.ui.platform.LocalDensity.current

@@ -17,6 +17,48 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.*
 
+fun relativeStamp(raw: String, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): String =
+    runCatching {
+        val local = Instant.parse(raw).atZone(zone)
+        val day =
+            when (local.toLocalDate()) {
+                today -> t("today")
+                today.minusDays(1) -> t("yesterday")
+                else -> local.format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))
+            }
+        day + " " + t("at") + " " + local.format(DateTimeFormatter.ofPattern("HH:mm"))
+    }
+    .getOrDefault("")
+
+fun seenStatus(peer: Obj?, today: LocalDate): String {
+    if (peer == null) return ""
+    val stamp = relativeStamp(peer.str("last_seen_at"), today)
+    if (stamp.isEmpty()) return ""
+    val label =
+        when (peer.str("last_seen_form")) {
+            "feminine" -> "Last seen (feminine)"
+            "plural" -> "Last seen (plural)"
+            else -> "Last seen"
+        }
+    return t(label).let { if (it == label) "Last seen" else it } + " " + stamp
+}
+
+val LocalToday = compositionLocalOf { LocalDate.now() }
+
+@Composable
+fun CalendarDay(content: @Composable () -> Unit) {
+    val today by
+        produceState(LocalDate.now()) {
+            while (isActive) {
+                val now = ZonedDateTime.now()
+                value = now.toLocalDate()
+                val next = value.plusDays(1).atStartOfDay(now.zone)
+                delay(Duration.between(now, next).toMillis().coerceAtLeast(1L))
+            }
+        }
+    CompositionLocalProvider(LocalToday provides today, content = content)
+}
+
 fun historyLabel(c: Obj, uid: String, group: Boolean): String {
     val active = c.optBoolean("active")
     val answered = c.optBoolean("answered")
@@ -66,15 +108,7 @@ fun History(s: Settings, c: Obj, uid: String, group: Boolean) {
                 delay(1000)
             } while (isActive)
         }
-    val date =
-        remember(c) {
-            runCatching {
-                    Instant.parse(c.str("started_at"))
-                        .atZone(ZoneId.systemDefault())
-                        .format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"))
-                }
-                .getOrDefault("")
-        }
+    val date = relativeStamp(c.str("started_at"), LocalToday.current)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Surface(
             shape = RoundedCornerShape(12.dp),

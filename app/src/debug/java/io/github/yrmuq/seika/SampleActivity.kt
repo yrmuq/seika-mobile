@@ -31,13 +31,24 @@ class SampleActivity : FragmentActivity() {
                 ),
                 h.vault,
             )
-        val time = "2026-03-08T13:40:00Z"
+        val time = java.time.Instant.now().minusSeconds(10).toString()
         val missed =
             json("name" to "Ada", "initiator" to "ada", "started_at" to time, "wait_seconds" to 23)
         h.chats =
             listOf(
                 json(
                     "id" to "1",
+                    "kind" to "direct",
+                    "members" to
+                        JSONArray()
+                            .put(
+                                json(
+                                    "user_id" to "ada",
+                                    "display_name" to "Ada",
+                                    "last_seen_form" to "feminine",
+                                    "last_seen_at" to time,
+                                )
+                            ),
                     "name" to "Ada",
                     "last_call_history" to missed,
                     "last_message_at" to time,
@@ -59,16 +70,31 @@ class SampleActivity : FragmentActivity() {
         val draft = Draft(h, a, "1")
         val m = MobileModel()
         val screen = intent.getStringExtra("screen")
+        if (screen == "header") h.selected = "1"
         setContent {
+            if (screen == "header") {
+                if (!application.hub.ready) return@setContent
+                LaunchedEffect(Unit) { language(application, "ru") }
+            }
             MaterialTheme(
                 colorScheme =
-                    customTheme(
-                        h.config,
-                        if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme(),
-                    )
+                    if (screen == "dev") dynamicLightColorScheme(application)
+                    else
+                        customTheme(
+                            h.config,
+                            if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme(),
+                        )
             ) {
                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
                     when (screen) {
+                        "header" -> Column { Conversation(h, a, "1") }
+                        "dev" ->
+                            Column(
+                                Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Developer(h)
+                            }
                         "settings" -> Preferences(h, a) { finish() }
                         "messages" ->
                             Column(
@@ -104,6 +130,18 @@ class SampleActivity : FragmentActivity() {
                                             )
                                         )
                                 Bubble(h, a, sample("", true).put("attachments", files), draft)
+                                val report =
+                                    json(
+                                        "filename" to
+                                            "Very long quarterly financial report for December 2026.xlsx",
+                                        "size_bytes" to 75534,
+                                    )
+                                Bubble(
+                                    h,
+                                    a,
+                                    sample().put("attachments", JSONArray().put(report)),
+                                    draft,
+                                )
                             }
                         else -> Column { Home(h, a, m) }
                     }
