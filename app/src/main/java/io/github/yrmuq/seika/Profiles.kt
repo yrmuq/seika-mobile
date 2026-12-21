@@ -1,0 +1,192 @@
+package io.github.yrmuq.seika
+
+import androidx.activity.compose.*
+import androidx.activity.result.contract.ActivityResultContracts.GetContent
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.*
+import androidx.compose.ui.unit.*
+import java.net.URLEncoder
+import kotlinx.coroutines.*
+
+@Composable
+fun AvatarPicker(h: Hub, a: Account, route: String) {
+    val pick =
+        rememberLauncherForActivityResult(GetContent()) { uri ->
+            if (uri != null)
+                h.task {
+                    val bytes =
+                        withContext(Dispatchers.IO) {
+                            h.app.contentResolver.openInputStream(uri)!!.use {
+                                it.readNBytes(5242881)
+                            }
+                        }
+                    a.changeAvatar(route, bytes)
+                    if (route == "users/me") {
+                        a.data.put("user", Obj(a.request(route)))
+                        a.persist()
+                        a.avatarRevision++
+                    }
+                    h.reload()
+                }
+        }
+    OutlinedButton({ pick.launch("image/*") }) { Text(t("Change avatar")) }
+}
+
+@Composable
+fun Membership(h: Hub, a: Account, c: Obj, refresh: () -> Unit) {
+    var adding by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var users by remember { mutableStateOf(emptyList<Obj>()) }
+    val shared = c.str("governance_mode") == "communist"
+    val current = c.items("members") + c.items("bots")
+    val existing = current.map { it.str("bot_id").ifEmpty { it.str("user_id") } }
+    Row {
+        TextButton({
+            adding = !adding
+            removing = false
+        }) {
+            Text(t("Add member"))
+        }
+        TextButton({
+            removing = !removing
+            adding = false
+        }) {
+            Text(t("Remove member"))
+        }
+    }
+    if (adding) {
+        Form(query, "Search") { query = it }
+        LaunchedEffect(query) {
+            delay(300)
+            runCatching {
+                val people = a.list("users?q=" + URLEncoder.encode(query, "UTF-8"))
+                val bots =
+                    a.list("bots").filter {
+                        it.str("name").contains(query, true) ||
+                            it.str("username").contains(query, true)
+                    }
+                users = people + bots
+            }
+                .onFailure { if (isActive) h.error = t("Search failed") }
+        }
+    }
+    if (!adding && !removing) return
+    val options =
+        if (adding) users.filter { it.id !in existing }
+        else current.filter { it.str("user_id") != a.uid }
+    for (p in options) {
+        val bot = p.has("bot_id") || p.has("name")
+        val field = if (bot) "bot_id" else "user_id"
+        val id = p.str(field).ifEmpty { p.id }
+        val path = "chats/" + c.id
+        val base = path + if (bot) "/bots" else "/members"
+        val name = p.str("display_name").ifBlank { p.str("name") } + " · @" + p.str("username")
+        var ask by remember(id, adding) { mutableStateOf(false) }
+        TextButton({ ask = true }) { Text(name) }
+        if (ask)
+            Confirm(
+                t(if (adding) "Add member" else "Remove member") + " · " + name,
+                { ask = false },
+            ) {
+                val add = adding
+                adding = false
+                removing = false
+                h.task {
+                    if (shared) {
+                        val kind = (if (add) "add_" else "remove_") + (if (bot) "bot" else "member")
+                        a.post("$path/votes", json("kind" to kind, "target_$field" to id))
+                        refresh()
+                    } else if (add) a.post(base, json(field to id))
+                    else a.request("$base/$id", "DELETE")
+                    h.reload()
+                }
+            }
+    }
+}
+
+@Composable
+fun BotProfile(h: Hub, a: Account, bot: Obj) {
+    val route = "bots/" + bot.str("bot_id")
+    val info by
+        produceState<Obj?>(null, route) {
+            value = runCatching { Obj(a.request(route)) }.getOrNull()
+        }
+    val data = info ?: return
+    if (bot.str("owner_id") != a.uid) {
+        Text(data.str("description"))
+        return
+    }
+    AvatarPicker(h, a, route)
+    val edits = remember(data) { mutableStateMapOf<String, String>() }
+    val flags = remember(data) { mutableStateMapOf<String, Boolean>() }
+    for ((field, label) in
+        mapOf(
+            "name" to "Name",
+            "username" to "Username",
+            "description" to "Description",
+            "outbound_webhook_url" to "Webhook",
+        )) {
+        Form(edits[field] ?: data.str(field), label) { edits[field] = it }
+    }
+    for ((field, label) in
+        mapOf(
+            "trigger_dm" to "Direct messages",
+            "trigger_mentions" to "Mentions",
+            "trigger_buttons" to "Buttons",
+        )) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(t(label), Modifier.weight(1f))
+            Switch(flags[field] ?: data.optBoolean(field), { flags[field] = it })
+        }
+    }
+    Button(
+        {
+            h.task {
+                val body = Obj()
+                edits.forEach { (k, v) -> body.put(k, v) }
+                flags.forEach { (k, v) -> body.put(k, v) }
+                a.request(route, "PATCH", body)
+                h.reload()
+            }
+        },
+        enabled = edits.isNotEmpty() || flags.isNotEmpty(),
+    ) {
+        Text(t("Save"))
+    }
+    var value by remember { mutableStateOf("") }
+    if (value.isNotEmpty()) SelectionContainer { Text(value) }
+    for ((action, label) in
+        mapOf(
+            "reroll-token" to "Replace API token",
+            "reroll-secret" to "Replace signing secret",
+            "delete" to "Delete bot",
+        )) {
+        var ask by remember { mutableStateOf(false) }
+        TextButton({ ask = true }) { Text(t(label)) }
+        if (ask)
+            Confirm(t(label), { ask = false }) {
+                h.task {
+                    if (action == "delete") {
+                        a.request(route, "DELETE")
+                        h.open("")
+                        h.reload()
+                    } else
+                        value =
+                            a.post("$route/$action")
+                                .str(
+                                    if (action == "reroll-token") "api_token" else "signing_secret"
+                                )
+                }
+            }
+    }
+}

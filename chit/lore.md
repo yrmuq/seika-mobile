@@ -11,7 +11,13 @@
 - Never request the camera, microphone or projection during startup. Stop local screen capture on lock. Drop incoming video subscriptions in the background without PiP and while locked so audio calls can continue without video traffic.
 - Keep Dev visibility independent from overrides. Export numeric changes only and remove saved values on reset.
 
+- Only show the category selector when there are at least two nonempty categories. Keep section headings separate on All.
+- Keep the settings list free of trailing arrows. Each row opens a separate screen.
+- Use the PIN as the fallback for biometric unlock. Never expose the conversation behind the incoming call dialog.
+- Load previews without account credentials. Honor the external images preference for both thumbnails and favicons. Keep authored Markdown and HTML links separate from bare URL badges.
+
 ## External Compatibility Constraints
 
 - Use the server-issued LiveKit shared key as bytes at index zero and the same Ogg Opus voice file naming convention as the desktop client.
+- Preserve the two-byte LiveKit `seika-audio` flags for microphone mute and silenced output. Use the same camera filter for preview and publication.
 - Use independent application IDs and signing identities for development and production. Keep the development certificate stable across test updates.

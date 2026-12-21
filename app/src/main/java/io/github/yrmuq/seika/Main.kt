@@ -8,7 +8,8 @@ import android.os.Bundle
 import androidx.activity.*
 import androidx.activity.compose.*
 import androidx.activity.result.contract.ActivityResultContracts.*
-import androidx.biometric.BiometricPrompt
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -33,6 +35,7 @@ import java.time.*
 import kotlinx.coroutines.*
 
 class Main : FragmentActivity() {
+    private var awaySince: Long? = null
     private var pending by mutableStateOf<Intent?>(null)
 
     override fun onNewIntent(intent: Intent) {
@@ -69,8 +72,15 @@ class Main : FragmentActivity() {
                         primaryContainer = Color(0xffd5e4ff),
                     )
             val model: MobileModel = viewModel()
-            val autoPip =
-                h.calls.owner != null && !h.calls.minimized && !h.locked && s.flag("pip", true)
+            LaunchedEffect(s.hasPin()) {
+                setRecentsScreenshotEnabled(!s.hasPin())
+            }
+            SideEffect {
+                val ring = h.incoming != null
+                setTurnScreenOn(ring)
+                setShowWhenLocked(h.ready && (ring || h.calls.owner != null && !h.calls.minimized))
+            }
+            val autoPip = h.calls.owner != null && !h.calls.minimized && s.flag("pip", true)
             val layout = androidx.compose.ui.platform.LocalConfiguration.current
             LaunchedEffect(autoPip, layout.screenWidthDp, layout.screenHeightDp) {
                 if (
@@ -102,7 +112,8 @@ class Main : FragmentActivity() {
                     notify.launch(POST_NOTIFICATIONS)
             }
             LaunchedEffect(h.ready, h.locked, pending) {
-                if (!h.ready || h.locked) return@LaunchedEffect
+                if (!h.ready || h.locked && pending?.action !in listOf("ring", "answer"))
+                    return@LaunchedEffect
                 val i = pending
                 pending = null
                 val a = h.accounts.find { it.key == i?.getStringExtra("account") }
@@ -123,7 +134,7 @@ class Main : FragmentActivity() {
                 }
             }
             MaterialTheme(
-                colorScheme = palette,
+                colorScheme = customTheme(s, palette),
                 typography =
                     Typography(
                         bodyLarge = TextStyle(fontSize = s.metric("message").sp),
@@ -141,8 +152,9 @@ class Main : FragmentActivity() {
                             when {
                                 !h.ready ->
                                     CircularProgressIndicator(Modifier.align(Alignment.Center))
-                                h.locked -> Unlock(h, this@Main)
                                 c.owner != null && (!c.minimized || c.pip) -> CallPage(h)
+                                h.incoming != null -> Spacer(Modifier.fillMaxSize())
+                                h.locked -> Unlock(h)
                                 else ->
                                     Column(Modifier.fillMaxSize()) {
                                         if (c.owner != null)
@@ -152,20 +164,11 @@ class Main : FragmentActivity() {
                                             ) {
                                                 Text(t("Back to call"))
                                             }
-                                        when {
-                                            model.adding || a == null -> Login(h, model)
-                                            model.settings ->
-                                                Preferences(h, a) { model.settings = false }
-                                            model.find -> Directory(h, a) { model.find = false }
-                                            h.selected.isNotBlank() ->
-                                                key(a.key, h.selected) {
-                                                    Conversation(h, a, h.selected)
-                                                }
-                                            else -> Home(h, a, model)
-                                        }
+                                        if (a == null) Login(h, model)
+                                        else key(a.key) { AppPages(h, a, model) }
                                     }
                             }
-                            if (!h.locked && !c.pip)
+                            if (!c.pip)
                                 h.incoming?.let { inc ->
                                     AlertDialog(
                                         onDismissRequest = {},
@@ -211,8 +214,27 @@ class Main : FragmentActivity() {
         }
     }
 
+    private fun checkDelay() {
+        val at = awaySince ?: return
+        if (
+            hub.config.hasPin() &&
+                lockDue(
+                    hub.config.number("lockAfter", 0),
+                    android.os.SystemClock.elapsedRealtime() - at,
+                )
+        )
+            hub.locked = true
+    }
+
+    override fun onStart() {
+        checkDelay()
+        super.onStart()
+    }
+
     override fun onResume() {
         super.onResume()
+        checkDelay()
+        awaySince = null
         hub.visible = true
         hub.calls.foreground = true
         hub.calls.screenLocked(getSystemService(KeyguardManager::class.java).isKeyguardLocked)
@@ -220,6 +242,8 @@ class Main : FragmentActivity() {
     }
 
     override fun onPause() {
+        if (isInPictureInPictureMode || hub.calls.owner != null)
+            awaySince = android.os.SystemClock.elapsedRealtime()
         hub.visible = false
         super.onPause()
     }
@@ -227,8 +251,9 @@ class Main : FragmentActivity() {
     override fun onStop() {
         hub.calls.foreground = false
         hub.calls.subscribe()
-        if (!isChangingConfigurations && !isInPictureInPictureMode) {
-            if (hub.config.hasPin()) hub.locked = true
+        if (!isChangingConfigurations) {
+            if (awaySince == null) awaySince = android.os.SystemClock.elapsedRealtime()
+            checkDelay()
             hub.recorder.stop()
         }
         hub.background()
@@ -237,7 +262,7 @@ class Main : FragmentActivity() {
 
     override fun onPictureInPictureModeChanged(value: Boolean, config: Configuration) {
         super.onPictureInPictureModeChanged(value, config)
-        if (!value && !hub.visible && hub.config.hasPin()) hub.locked = true
+        if (!value && !hub.visible) checkDelay()
         hub.calls.pip = value
         hub.calls.foreground = !value && hub.visible
         hub.calls.subscribe()
@@ -314,49 +339,8 @@ fun Page(title: String, back: () -> Unit, content: @Composable ColumnScope.() ->
 }
 
 @Composable
-fun Unlock(h: Hub, activity: Main) {
-    var pin by remember { mutableStateOf("") }
-    val prompt = remember {
-        BiometricPrompt(
-            activity,
-            activity.mainExecutor,
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(
-                    result: BiometricPrompt.AuthenticationResult
-                ) {
-                    h.locked = false
-                }
-            },
-        )
-    }
-    Column(Modifier.padding(28.dp), verticalArrangement = Arrangement.Center) {
-        Heading("Seika")
-        Form(pin, "PIN", true) { pin = it }
-        Button({
-            if (h.config.verify(pin)) h.locked = false
-            else {
-                pin = ""
-                h.error = t("Wrong PIN")
-            }
-        }) {
-            Text(t("Unlock"))
-        }
-        if (h.config.flag("biometric"))
-            TextButton({
-                prompt.authenticate(
-                    BiometricPrompt.PromptInfo.Builder()
-                        .setTitle("Seika")
-                        .setNegativeButtonText(t("Cancel"))
-                        .build()
-                )
-            }) {
-                Text(t("Biometrics"))
-            }
-    }
-}
-
-@Composable
 fun Login(h: Hub, m: MobileModel) {
+    BackHandler(enabled = m.adding) { m.adding = false }
     var host by remember { mutableStateOf(h.active?.server ?: "https://") }
     var user by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -433,5 +417,51 @@ fun Login(h: Hub, m: MobileModel) {
             TextButton({ if (step != null) challenge = null else m.adding = false }) {
                 Text(t("Back"))
             }
+    }
+}
+
+@Composable
+fun SlidingPages(route: String, content: @Composable (String) -> Unit) {
+    AnimatedContent(
+        route,
+        Modifier.fillMaxSize(),
+        transitionSpec = {
+            val returning = targetState.isEmpty()
+            val left = if (returning) initialState == "add" else targetState == "add"
+            val dir = if (left) -1 else 1
+            val enter =
+                slideInHorizontally(tween(205)) { if (returning) -dir * it / 4 else dir * it }
+            val exit =
+                slideOutHorizontally(tween(205)) { if (returning) dir * it else -dir * it / 4 }
+            (enter togetherWith exit).apply { targetContentZIndex = if (returning) -1f else 1f }
+        },
+        label = "page",
+    ) { page ->
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            content(page)
+        }
+    }
+}
+
+@Composable
+fun AppPages(h: Hub, a: Account, m: MobileModel) {
+    val holder = rememberSaveableStateHolder()
+    val destination =
+        when {
+            m.adding -> "add"
+            m.settings -> "preferences"
+            m.find -> "create"
+            else -> h.selected
+        }
+    SlidingPages(destination) { page ->
+        Column(Modifier.fillMaxSize()) {
+            when (page) {
+                "add" -> Login(h, m)
+                "preferences" -> Preferences(h, a) { m.settings = false }
+                "create" -> Directory(h, a) { m.find = false }
+                "" -> holder.SaveableStateProvider("home") { Column { Home(h, a, m) } }
+                else -> Conversation(h, a, page)
+            }
+        }
     }
 }

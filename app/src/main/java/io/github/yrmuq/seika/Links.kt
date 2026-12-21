@@ -1,0 +1,321 @@
+package io.github.yrmuq.seika
+
+import androidx.activity.compose.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.*
+import androidx.compose.ui.unit.*
+import coil3.compose.AsyncImage
+import java.net.URI
+import kotlinx.coroutines.*
+import org.commonmark.parser.Parser
+import org.commonmark.renderer.html.HtmlRenderer
+import org.jsoup.Jsoup
+
+private val extensions =
+    listOf(
+        org.commonmark.ext.gfm.strikethrough.StrikethroughExtension.create(),
+        org.commonmark.ext.gfm.tables.TablesExtension.create(),
+    )
+private val md = Parser.builder().extensions(extensions).build()
+private val html = HtmlRenderer.builder().extensions(extensions).build()
+private val plain =
+    Regex(
+        """(?i)(?<![\w.@/])(?:https?://|www\.|(?:(?:m\.|music\.)?youtube\.com|youtu\.be)(?=/|\s|$))[^\s<>()"']*"""
+    )
+
+fun youtube(host: String) =
+    host.lowercase() in
+        setOf(
+            "youtube.com",
+            "youtu.be",
+            "www.youtu.be",
+            "www.youtube.com",
+            "m.youtube.com",
+            "music.youtube.com",
+        )
+
+fun normalize(raw: String) = if (raw.contains("://")) raw else "https://$raw"
+
+fun web(raw: String) = runCatching {
+    val uri = URI(raw)
+    uri.host != null && uri.rawUserInfo == null && uri.scheme?.lowercase() in setOf("http", "https")
+}
+    .getOrDefault(false)
+
+fun domain(raw: String): String {
+    val host = URI(normalize(raw)).host
+    return if (youtube(host)) "YouTube"
+    else if (host.startsWith("www.", true)) host.drop(4) else host
+}
+
+fun preview(raw: String): String? {
+    val url = normalize(raw)
+    if (!web(url)) return null
+    val uri = URI(url)
+    if (!youtube(uri.host)) return null
+    val parts = uri.path.orEmpty().removePrefix("/").split("/")
+    val id =
+        when {
+            uri.host.lowercase() in setOf("youtu.be", "www.youtu.be") -> parts.first()
+            parts.first() in listOf("shorts", "live", "embed") -> parts.getOrNull(1)
+            parts.first() == "watch" -> uri.query?.split('&')?.find { it.startsWith("v=") }?.drop(2)
+            else -> null
+        }
+    return id?.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{11}")) }
+        ?.let { "https://i.ytimg.com/vi/$it/mqdefault.jpg" }
+}
+
+@Composable
+private fun Banner(url: String, media: LinkMedia?, compact: Boolean, font: TextUnit) {
+    val open = LocalUriHandler.current
+    val tone = LocalContentColor.current
+    Row(
+        (if (compact) Modifier.fillMaxSize() else Modifier)
+            .clip(RoundedCornerShape(6.dp))
+            .background(tone.copy(alpha = .12f))
+            .clickable { runCatching { open.openUri(url) } }
+            .padding(horizontal = 5.dp, vertical = if (compact) 0.dp else 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        val icon = Modifier.size(if (compact) 12.dp else 16.dp)
+        if (media?.icon != null) AsyncImage(media.icon, null, icon)
+        else Icon(Icons.Default.Language, null, icon)
+        Text(
+            domain(url),
+            fontSize = font,
+            lineHeight = font,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+@Composable
+private fun CardImage(media: LinkMedia?, url: String) {
+    val open = LocalUriHandler.current
+    media?.image?.let {
+        AsyncImage(
+            it,
+            domain(url),
+            Modifier.width(288.dp)
+                .heightIn(max = 232.dp)
+                .padding(vertical = 4.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable { runCatching { open.openUri(url) } },
+            contentScale = ContentScale.Fit,
+        )
+    }
+}
+
+@Composable
+private fun loaded(
+    url: String,
+    allowed: Boolean,
+    single: Boolean,
+    inline: Boolean = false,
+): LinkMedia? {
+    if (!allowed) return null
+    return key(url, single, inline) {
+        produceState<LinkMedia?>(null) { value = linkMedia(url, single, inline) }.value
+    }
+}
+
+@Composable
+fun Formatted(h: Hub, raw: String) {
+    val tone = LocalContentColor.current
+    val open = LocalUriHandler.current
+    val (styled, images, links) =
+        remember(raw, tone, h.config.metric("code"), open) {
+            val doc = Jsoup.parseBodyFragment(html.render(md.parse(raw)))
+            val urls = mutableListOf<String>()
+            val pictures = mutableListOf<String>()
+            val code = h.config.metric("code").sp
+            val rich = buildAnnotatedString {
+                fun AnnotatedString.Builder.link(url: String, title: String?) {
+                    if (!web(url)) {
+                        append(title ?: url)
+                        return
+                    }
+                    if (title == null) {
+                        if (urls.size >= 32) {
+                            append(url)
+                            return
+                        }
+                        val id = urls.size.toString()
+                        urls.add(url)
+                        appendInlineContent(id, domain(url))
+                        return
+                    }
+
+                    val label = title.ifBlank { domain(url) }
+                    val style =
+                        SpanStyle(
+                            fontWeight = FontWeight.Bold,
+                            textDecoration = TextDecoration.Underline,
+                            color =
+                                if (tone.luminance() > .5f) Color(0xff9edbff)
+                                else Color(0xff064b9e),
+                        )
+                    withLink(
+                        LinkAnnotation.Clickable(url, TextLinkStyles(style)) {
+                            runCatching { open.openUri(url) }
+                        }
+                    ) {
+                        append(label)
+                    }
+                }
+                fun show(node: org.jsoup.nodes.Node, depth: Int) {
+                    if (depth > 32) return
+                    if (node is org.jsoup.nodes.TextNode) {
+                        val v = node.wholeText
+                        if (node.parent()?.nodeName() in setOf("code", "pre")) {
+                            append(v)
+                            return
+                        }
+                        if (v.isBlank() && v.contains('\n')) return
+                        var last = 0
+                        plain.findAll(v).forEach { m ->
+                            append(v.substring(last, m.range.first))
+                            val url = m.value.trimEnd('.', ',', '!', ':', ';')
+                            link(normalize(url), null)
+                            last = m.range.first + url.length
+                        }
+                        append(v.substring(last))
+                    } else if (node is org.jsoup.nodes.Element) {
+                        val tag = node.normalName()
+                        if (
+                            tag in
+                                setOf(
+                                    "li",
+                                    "tr",
+                                    "p",
+                                    "pre",
+                                    "div",
+                                    "blockquote",
+                                    "h1",
+                                    "h2",
+                                    "h3",
+                                    "h4",
+                                    "hr",
+                                ) && length > 0
+                        )
+                            append("\n")
+                        when (tag) {
+                            "script",
+                            "style",
+                            "object",
+                            "iframe",
+                            "embed",
+                            "video",
+                            "audio",
+                            "form" -> return
+                            "a" -> {
+                                link(node.attr("href"), node.text())
+                                return
+                            }
+                            "img" -> {
+                                val src = node.attr("src")
+                                if (web(src) && src.startsWith("https://")) pictures.add(src)
+                                return
+                            }
+                            "br" -> {
+                                append("\n")
+                                return
+                            }
+                            "li" ->
+                                append(
+                                    if (node.parent()?.tagName() == "ol")
+                                        "${node.elementSiblingIndex()+1}. "
+                                    else "• "
+                                )
+                            "hr" -> append("────")
+                            "td",
+                            "th" -> if (node.elementSiblingIndex() > 0) append("  │  ")
+                            "blockquote" -> append("│ ")
+                        }
+                        val style =
+                            when (tag) {
+                                "b",
+                                "strong",
+                                "h1",
+                                "h2",
+                                "h3",
+                                "h4",
+                                "h5",
+                                "h6",
+                                "th" -> SpanStyle(fontWeight = FontWeight.Bold)
+                                "i",
+                                "em" -> SpanStyle(fontStyle = FontStyle.Italic)
+                                "u" -> SpanStyle(textDecoration = TextDecoration.Underline)
+                                "s",
+                                "del" -> SpanStyle(textDecoration = TextDecoration.LineThrough)
+                                "code",
+                                "pre" ->
+                                    SpanStyle(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = code,
+                                        background = tone.copy(alpha = .1f),
+                                    )
+                                else -> SpanStyle()
+                            }
+                        withStyle(style) { node.childNodes().forEach { show(it, depth + 1) } }
+                    }
+                }
+                show(doc.body(), 0)
+            }
+            Triple(rich, pictures.take(8), urls)
+        }
+    val only = links.singleOrNull()
+    val lone = only != null && normalize(raw.trim()) == only
+    var consent by remember(raw) { mutableStateOf(false) }
+    val allow = h.config.flag("external", true) || consent
+    val card = only?.let { loaded(it, allow, true) }
+    val font = h.config.metric("message")
+    if (lone && only != null) {
+        CardImage(card, only)
+        Banner(only, card, false, h.config.metric("link").sp)
+    } else {
+        val inline =
+            links
+                .mapIndexed { i, url ->
+                    i.toString() to
+                        InlineTextContent(
+                            Placeholder(
+                                (domain(url).length * .52f + 2.3f).coerceAtMost(12f).em,
+                                1.08.em,
+                                PlaceholderVerticalAlign.TextCenter,
+                            )
+                        ) {
+                            Banner(
+                                url,
+                                if (only != null) card else loaded(url, allow, false),
+                                true,
+                                (font * .82f).sp,
+                            )
+                        }
+                }
+                .toMap()
+        if (styled.isNotBlank()) Text(styled, fontSize = font.sp, inlineContent = inline)
+        if (only != null) CardImage(card, only)
+    }
+    if (!allow && (only != null || images.isNotEmpty()))
+        TextButton({ consent = true }) { Text(t("Load image")) }
+    images.forEach { url -> loaded(url, allow, true, true)?.image?.let { Picture(it) } }
+}

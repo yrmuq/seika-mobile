@@ -6,15 +6,21 @@ import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.pager.*
+import androidx.compose.foundation.selection.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.input.*
@@ -29,22 +35,16 @@ import org.json.JSONArray
 
 fun stamp(value: String) = runCatching {
     Instant.parse(value).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
-}.getOrDefault("")
+}
+    .getOrDefault("")
 
 fun duration(n: Int) = "%d:%02d".format(n / 60, n % 60)
-
-fun callLabel(call: Obj) =
-    when {
-        call.optBoolean("active") -> t("Call started")
-        call.optBoolean("answered") -> t("Call ended")
-        else -> t("Missed call")
-    }
 
 @Composable
 fun Avatar(a: Account, item: Obj?, title: String, size: Int) {
     val path = item?.str("avatar_url").orEmpty()
     val avatar by
-        produceState<ByteArray?>(null, a, path) {
+        produceState<ByteArray?>(null, a, path, a.avatarRevision) {
             value = if (path.isNotBlank()) runCatching { a.avatar(path) }.getOrNull() else null
         }
     Box(
@@ -70,17 +70,7 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
     var switcher by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf(false) }
     var q by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf("") }
-    fun kind(obj: Obj) =
-        when {
-            obj.optBoolean("is_bot_dm") -> "Bots"
-            obj.str("kind") == "group" -> "Groups"
-            else -> ""
-        }
-    val categories =
-        listOf("", "Groups", "Bots").filter { cat ->
-            cat.isBlank() || h.chats.any { kind(it) == cat }
-        }
+    val categories = remember(h.chats) { chatTabs(h.chats) }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -117,7 +107,7 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
         }
         Spacer(Modifier.width(10.dp))
         Box(Modifier.weight(1f)) { Heading("Seika") }
-        Tool(Icons.Default.Add, "New chat") { m.find = true }
+        Tool(Icons.Default.Add, "Create") { m.find = true }
         Tool(Icons.Default.Search, "Search") {
             search = !search
             q = ""
@@ -125,62 +115,219 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
         Tool(Icons.Default.Settings, "Settings") { m.settings = true }
     }
     if (search) Form(q, "Search") { q = it }
-    if (categories.size > 1)
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+    val scope = rememberCoroutineScope()
+    val pages = rememberPagerState { categories.size }
+    var last by rememberSaveable(a.key) { mutableStateOf("All") }
+    LaunchedEffect(categories) {
+        pages.scrollToPage(categories.indexOf(last).coerceAtLeast(0))
+        snapshotFlow { pages.settledPage }.collect { last = categories.getOrNull(it) ?: "All" }
+    }
+    if (categories.size > 1) {
+        val surface = MaterialTheme.colorScheme.surfaceContainerHigh
+        val pill = MaterialTheme.colorScheme.primaryContainer
+        val count = categories.size
+        Box(
+            Modifier.padding(12.dp, 6.dp)
+                .fillMaxWidth()
+                .clip(CircleShape)
+                .background(surface)
+                .padding(4.dp)
         ) {
-            categories.forEach { cat ->
-                FilterChip(
-                    category == cat,
-                    { category = cat },
-                    label = { Text(t(cat.ifBlank { "All" })) },
-                )
+            Box(
+                Modifier.matchParentSize().drawBehind {
+                    val width = size.width / count
+                    val x =
+                        (pages.currentPage + pages.currentPageOffsetFraction).coerceIn(
+                            0f,
+                            count - 1f,
+                        )
+                    drawRoundRect(
+                        pill,
+                        Offset(width * x, 0f),
+                        Size(width, size.height),
+                        CornerRadius(size.height / 2),
+                    )
+                }
+            )
+            Row(
+                Modifier.fillMaxWidth().selectableGroup(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                categories.forEachIndexed { i, label ->
+                    val active = pages.currentPage == i
+                    Text(
+                        t(label),
+                        Modifier.weight(1f)
+                            .selectable(active, role = Role.Tab) {
+                                scope.launch { pages.animateScrollToPage(i) }
+                            }
+                            .padding(vertical = 11.dp),
+                        fontSize = s.metric("tab").sp,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color =
+                            if (active) MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
             }
         }
-    LazyColumn {
-        items(
-            h.chats.filter {
-                (category.isBlank() || category !in categories || kind(it) == category) &&
-                    (it.title(a.uid).contains(q, true) ||
-                        it.str("last_message_preview").contains(q, true))
-            },
-            key = { it.id },
-        ) { chat ->
-            val title = chat.title(a.uid)
-            val group = chat.str("kind") == "group"
-            val peer = if (group) chat else chat.peer(a.uid) ?: chat.items("bots").firstOrNull()
-            Row(
-                Modifier.fillMaxWidth().clickable { h.open(chat.id) }.padding(14.dp, 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Avatar(a, peer, title, s.metric("chat_avatar"))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        title,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = s.metric("chat_name").sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        chat.optJSONObject("last_call_history")?.let(::callLabel)
-                            ?: chat.str("last_message_preview"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = s.metric("preview").sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    if (chat.str("active_call_id").isNotEmpty())
-                        Icon(Icons.Default.Call, t("Call"), tint = Green)
-                    else Text(stamp(chat.str("last_message_at")), fontSize = s.metric("time").sp)
-                    if (chat.optInt("unread_count") > 0)
-                        Badge { Text(chat.optInt("unread_count").toString()) }
-                }
+    }
+    HorizontalPager(
+        pages,
+        Modifier.fillMaxSize(),
+        verticalAlignment = Alignment.Top,
+        key = { categories[it] },
+    ) { page ->
+        val cat = categories[page]
+        val sections =
+            remember(h.chats, cat, q) {
+                chatSections(
+                    h.chats.filter {
+                        it.title(a.uid).contains(q, true) ||
+                            it.str("last_message_preview").contains(q, true)
+                    },
+                    cat,
+                )
             }
+        LazyColumn(Modifier.fillMaxSize()) {
+            for ((section, chats) in sections) {
+                val folded = a.key + ".fold." + cat + "." + section
+                val hidden = s.flag(folded) && q.isEmpty()
+                item("section-$section") {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clickable { s[folded] = (!hidden).toString() }
+                            .padding(14.dp, 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            if (hidden) Icons.Default.ChevronRight else Icons.Default.ExpandMore,
+                            null,
+                            Modifier.size(18.dp),
+                        )
+                        Text(
+                            t(section),
+                            Modifier.weight(1f).padding(start = 6.dp),
+                            fontSize = s.metric("section").sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        val count = chats.sumOf { it.optInt("unread_count") }
+                        if (count > 0)
+                            Text(
+                                count.toString(),
+                                fontSize = s.metric("badge").sp,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                    }
+                }
+                if (!hidden) items(chats, key = { it.id }) { chat -> ChatRow(h, a, chat) }
+            }
+        }
+    }
+}
+
+fun category(c: Obj) =
+    when {
+        c.optBoolean("is_bot_dm") -> "Bots"
+        c.str("kind") == "group" -> "Groups"
+        else -> "People"
+    }
+
+fun chatTabs(chats: List<Obj>): List<String> {
+    val present = chats.map(::category).toSet()
+    return if (present.size < 2) listOf("All")
+    else listOf("All") + listOf("People", "Groups", "Bots").filter { it in present }
+}
+
+fun chatSections(chats: List<Obj>, cat: String): Map<String, List<Obj>> {
+    val grouped =
+        chats
+            .filter { cat == "All" || category(it) == cat }
+            .groupBy {
+                val k = category(it)
+                if (it.optInt("unread_count") <= 0) k
+                else
+                    when (k) {
+                        "Groups" -> "Unread groups"
+                        "Bots" -> "Unread bots"
+                        else -> "Unread"
+                    }
+            }
+    return listOf("Unread groups", "Unread", "Unread bots", "Groups", "People", "Bots")
+        .mapNotNull { label -> grouped[label]?.let { label to it } }
+        .toMap()
+}
+
+@Composable
+fun ChatRow(h: Hub, a: Account, chat: Obj) {
+    val s = h.config
+    val title = chat.title(a.uid)
+    val group = chat.str("kind") == "group"
+    val peer = if (group) chat else chat.peer(a.uid) ?: chat.items("bots").firstOrNull()
+    Row(
+        Modifier.fillMaxWidth().clickable { h.open(chat.id) }.padding(14.dp, 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box {
+            Avatar(a, peer, title, s.metric("chat_avatar"))
+            if (category(chat) == "People" && peer?.optBoolean("online") == true)
+                Box(
+                    Modifier.size(12.dp)
+                        .align(Alignment.BottomEnd)
+                        .clip(CircleShape)
+                        .background(Green)
+                        .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)
+                )
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = s.metric("chat_name").sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                chat.optJSONObject("last_call_history")?.let {
+                    if (it.optBoolean("active")) t("Call started")
+                    else historyLabel(it, a.uid, group)
+                } ?: chat.str("last_message_preview"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = s.metric("preview").sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            if (
+                chat.str("active_call_id").isNotEmpty() ||
+                    chat.optJSONObject("last_call_history")?.optBoolean("active") == true
+            )
+                Icon(Icons.Default.Call, t("Call"), tint = Green)
+            else {
+                val hist = chat.optJSONObject("last_call_history")
+                if (
+                    hist != null &&
+                        !hist.optBoolean("answered") &&
+                        !group &&
+                        hist.str("initiator") != a.uid
+                )
+                    Icon(
+                        Icons.Default.CallMissed,
+                        t("Missed call"),
+                        tint = Red,
+                        modifier = Modifier.size(18.dp),
+                    )
+                Text(stamp(chat.str("last_message_at")), fontSize = s.metric("time").sp)
+            }
+            if (chat.optInt("unread_count") > 0)
+                Badge {
+                    Text(chat.optInt("unread_count").toString(), fontSize = s.metric("badge").sp)
+                }
         }
     }
 }
@@ -199,8 +346,8 @@ fun Directory(h: Hub, a: Account, close: () -> Unit) {
     LaunchedEffect(q, mode) {
         delay(220)
         runCatching {
-                users = a.list("users?q=" + URLEncoder.encode(q, "UTF-8")).filter { it.id != a.uid }
-            }
+            users = a.list("users?q=" + URLEncoder.encode(q, "UTF-8")).filter { it.id != a.uid }
+        }
             .onFailure { if (isActive) h.error = t("Search failed") }
         if (mode != 0) runCatching { bots = a.list("bots") }
     }
@@ -209,9 +356,9 @@ fun Directory(h: Hub, a: Account, close: () -> Unit) {
         h.open(chat.id)
         close()
     }
-    Page(t("New chat"), close) {
-        Row {
-            listOf("People", "Groups", "Bots").forEachIndexed { i, v ->
+    Page(t("Create"), close) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            listOf("Direct Chat", "Group", "Bot").forEachIndexed { i, v ->
                 FilterChip(
                     i == mode,
                     {
@@ -219,6 +366,7 @@ fun Directory(h: Hub, a: Account, close: () -> Unit) {
                         title = ""
                     },
                     label = { Text(t(v)) },
+                    modifier = Modifier.weight(1f),
                 )
             }
         }
@@ -254,7 +402,8 @@ fun Directory(h: Hub, a: Account, close: () -> Unit) {
             Button({
                 h.task {
                     val result = a.post("bots", json("username" to q, "name" to title))
-                    token = result.str("api_token")
+                    token = result.str("api_token") + "\n" + result.str("signing_secret")
+                    h.reload()
                     bots = a.list("bots")
                 }
             }) {
@@ -289,7 +438,7 @@ fun Directory(h: Hub, a: Account, close: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Avatar(a, person, title, h.config.metric("chat_avatar"))
+                Avatar(a, person, title, h.config.metric("people_avatar"))
                 Column(Modifier.weight(1f)) {
                     Text(title)
                     Text("@" + person.str("username"))
@@ -318,14 +467,23 @@ fun Profile(h: Hub, a: Account, c: Obj, close: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Avatar(a, user, name, h.config.metric("profile_avatar"))
+                Avatar(
+                    a,
+                    user,
+                    name,
+                    h.config.metric(if (user.has("bot_id")) "bot_avatar" else "profile_avatar"),
+                )
                 Column {
                     Heading(name)
                     Text("@" + user.str("username"))
                 }
             }
         }
-        if (group) {
+        if (c.optBoolean("is_bot_dm")) c.items("bots").firstOrNull()?.let { BotProfile(h, a, it) }
+        val shared = c.str("governance_mode") == "communist"
+        if (group && (shared || c.str("owner_id") == a.uid)) {
+            if (!shared) AvatarPicker(h, a, "chats/$chat")
+            Membership(h, a, c) { load() }
             Form(title, "Name") { title = it }
             Button(
                 {
@@ -344,6 +502,8 @@ fun Profile(h: Hub, a: Account, c: Obj, close: () -> Unit) {
             ) {
                 Text(t("Rename"))
             }
+        }
+        if (group) {
             for (v in votes) {
                 Text(v.str("kind") + " · " + v.str("status"))
                 fun cast(body: Obj) {

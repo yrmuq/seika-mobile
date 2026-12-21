@@ -61,6 +61,8 @@ dependencies {
     implementation("com.squareup.retrofit2:retrofit:3.0.0")
     implementation("io.livekit:livekit-android:2.32.0")
     implementation("org.commonmark:commonmark:0.25.0")
+    implementation("org.commonmark:commonmark-ext-gfm-strikethrough:0.25.0")
+    implementation("org.commonmark:commonmark-ext-gfm-tables:0.25.0")
     implementation("org.jsoup:jsoup:1.21.2")
     implementation("org.unifiedpush.android:connector:3.3.6")
     "fullImplementation"("com.google.firebase:firebase-messaging:25.0.1")

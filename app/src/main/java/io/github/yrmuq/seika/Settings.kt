@@ -55,6 +55,13 @@ val defaults =
         "card_width" to 146,
         "card_height" to 155,
         "profile_avatar" to 80,
+        "message_avatar" to 30,
+        "people_avatar" to 44,
+        "bot_avatar" to 72,
+        "read_avatar" to 24,
+        "wave_width" to 160,
+        "wave_height" to 32,
+        "card_padding" to 12,
         "message" to 16,
         "time" to 11,
         "preview" to 14,
@@ -62,6 +69,21 @@ val defaults =
         "menu" to 15,
         "chat_name" to 16,
         "action" to 14,
+        "tab" to 14,
+        "section" to 13,
+        "badge" to 12,
+        "pin_digit" to 26,
+        "author" to 13,
+        "filename" to 14,
+        "bytes" to 12,
+        "participant" to 15,
+        "status" to 13,
+        "code" to 14,
+        "ring" to 15,
+        "call_status" to 12,
+        "link" to 15,
+        "composer" to 16,
+        "bot_button" to 14,
     )
 
 class Settings(val context: Context, val scope: CoroutineScope) {
@@ -142,10 +164,44 @@ class Settings(val context: Context, val scope: CoroutineScope) {
     }
 
     fun setPin(code: String) {
-        require(code.isEmpty() || code.length in 4..12 && code.all(Char::isDigit))
-        this["pin"] = if (code.isEmpty()) "" else Base64.encodeToString(mac(code), Base64.NO_WRAP)
+        require(code.isEmpty() || code.length in pinSizes && code.all(Char::isDigit))
+        val values =
+            mutableMapOf(
+                "pin" to
+                    if (code.isEmpty()) "" else Base64.encodeToString(mac(code), Base64.NO_WRAP),
+                "digits" to if (code.isEmpty()) "" else code.length.toString(),
+            )
+        if (code.isEmpty()) values["biometric"] = ""
+        map.putAll(values)
+        scope.launch {
+            context.settingsStore.edit { p ->
+                values.forEach { (k, v) ->
+                    if (v.isEmpty()) p.remove(stringPreferencesKey(k))
+                    else p[stringPreferencesKey(k)] = v
+                }
+            }
+        }
     }
 
-    fun verify(code: String) =
+    var until by mutableLongStateOf(0L)
+    private var attempts = 0
+
+    fun blocked() = android.os.SystemClock.elapsedRealtime() < until
+
+    fun checkPin(code: String): Boolean {
+        if (blocked()) return false
+        if (verify(code)) {
+            attempts = 0
+            if (number("digits", 0) == 0) this["digits"] = code.length.toString()
+            return true
+        }
+        if (++attempts >= 5) {
+            until = android.os.SystemClock.elapsedRealtime() + 30000
+            attempts = 0
+        }
+        return false
+    }
+
+    private fun verify(code: String) =
         MessageDigest.isEqual(mac(code), Base64.decode(get("pin"), Base64.DEFAULT))
 }

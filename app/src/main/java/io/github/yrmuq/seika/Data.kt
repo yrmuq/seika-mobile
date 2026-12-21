@@ -4,6 +4,8 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.room.*
 import java.io.File
 import java.security.KeyStore
@@ -269,6 +271,19 @@ class Account(val data: Obj, private val vault: Vault) {
         Obj(request(route, "POST", body).ifBlank { "{}" })
 
     suspend fun list(route: String) = JSONArray(request(route)).objects()
+
+    var avatarRevision by androidx.compose.runtime.mutableIntStateOf(0)
+
+    suspend fun changeAvatar(route: String, bytes: ByteArray) {
+        require(bytes.size in 1..5242880)
+        val body =
+            MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("avatar", "avatar", bytes.toRequestBody())
+                .build()
+        auth { api.send("$route/avatar", body).close() }
+        avatarRevision++
+    }
 
     suspend fun avatar(path: String): ByteArray =
         withContext(Dispatchers.IO) {

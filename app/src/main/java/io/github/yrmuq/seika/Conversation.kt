@@ -22,7 +22,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.input.*
@@ -37,10 +36,7 @@ import java.time.temporal.ChronoUnit
 import kotlin.math.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
-import org.commonmark.parser.Parser
-import org.commonmark.renderer.html.HtmlRenderer
 import org.json.JSONArray
-import org.jsoup.Jsoup
 
 class Draft(val h: Hub, val a: Account, val chat: String) {
     var text by mutableStateOf("")
@@ -133,7 +129,10 @@ class Draft(val h: Hub, val a: Account, val chat: String) {
 @Composable
 fun Conversation(h: Hub, a: Account, id: String) {
     val s = h.config
-    val chat = h.chat
+    var lastChat by remember(id) { mutableStateOf<Obj?>(null) }
+    var lastMessages by remember(id) { mutableStateOf(emptyList<Obj>()) }
+    val current = h.selected == id
+    val chat = if (current) h.chat else lastChat
     val mic = permission(RECORD_AUDIO)
     val d = remember { Draft(h, a, id) }
     val list = rememberLazyListState()
@@ -142,7 +141,12 @@ fun Conversation(h: Hub, a: Account, id: String) {
     var search by remember { mutableStateOf(false) }
     var q by remember { mutableStateOf("") }
     val slot = a.key + ".position." + id
-    val messages = h.messages
+    val messages = if (current) h.messages else lastMessages
+    if (current)
+        SideEffect {
+            lastChat = chat
+            lastMessages = messages
+        }
     val filtered =
         remember(messages, q) {
             messages.asReversed().filter { it.str("content").contains(q, true) }
@@ -167,7 +171,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
         Tool(Icons.Default.KeyboardArrowLeft, "Back") { h.open("") }
         if (chat != null) {
             val title = chat.title(a.uid)
-            val peer = chat.peer(a.uid)
+            val peer = chat.peer(a.uid) ?: chat.items("bots").firstOrNull()
             Row(
                 Modifier.weight(1f).clickable { profile = true },
                 verticalAlignment = Alignment.CenterVertically,
@@ -195,9 +199,28 @@ fun Conversation(h: Hub, a: Account, id: String) {
                             else ->
                                 if (chat.str("kind") == "group")
                                     chat.items("members").size.toString() + " " + t("members")
-                                else if (peer?.optBoolean("online") == true) t("Online") else ""
+                                else if (chat.optBoolean("is_bot_dm")) t("Bot")
+                                else if (peer?.optBoolean("online") == true) t("Online")
+                                else
+                                    peer
+                                        ?.str("last_seen_at")
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?.let { seen ->
+                                            runCatching {
+                                                    t("Last seen") +
+                                                        " " +
+                                                        Instant.parse(seen)
+                                                            .atZone(ZoneId.systemDefault())
+                                                            .format(
+                                                                java.time.format.DateTimeFormatter
+                                                                    .ofPattern("dd.MM HH:mm")
+                                                            )
+                                                }
+                                                .getOrDefault("")
+                                        }
+                                        .orEmpty()
                         }
-                    if (status.isNotEmpty()) Text(status, fontSize = s.metric("preview").sp)
+                    if (status.isNotEmpty()) Text(status, fontSize = s.metric("status").sp)
                 }
             }
         } else Spacer(Modifier.weight(1f))
@@ -235,7 +258,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
         if (index > 0) list.scrollToItem(index)
         snapshotFlow { list.firstVisibleItemIndex to list.isScrollInProgress }
             .collect { (i, scroll) ->
-                if (!scroll && list.layoutInfo.totalItemsCount > 0)
+                if (h.selected == id && !scroll && list.layoutInfo.totalItemsCount > 0)
                     s[slot] = if (i == 0) "" else h.messages.asReversed().getOrNull(i)?.id.orEmpty()
             }
     }
@@ -244,7 +267,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
             snapshotFlow { list.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? String }
                 .filterNotNull()
                 .debounce(250)
-                .collect { h.read(it) }
+                .collect { if (h.selected == id) h.read(it) }
     }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
@@ -360,6 +383,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         d::change,
                         Modifier.weight(1f),
                         enabled = !d.busy,
+                        textStyle = LocalTextStyle.current.copy(fontSize = s.metric("composer").sp),
                         maxLines = 5,
                         shape = RoundedCornerShape(24.dp),
                         placeholder = { Text(t("Message")) },
@@ -430,27 +454,56 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
     var confirm by remember { mutableStateOf(false) }
     var select by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
-    val text = m.str("content")
+    val text =
+        m.str("content")
+            .takeUnless { raw ->
+                m.items("attachments").singleOrNull()?.let {
+                    "Uploaded " + it.str("filename") == raw
+                } == true
+            }
+            .orEmpty()
     val time = runCatching { Instant.parse(m.str("created_at")) }.getOrDefault(Instant.EPOCH)
-    val chat = h.chat
+    val chat = h.chats.firstOrNull { it.id == d.chat }
     val s = h.config
     val group = chat?.str("kind") == "group"
-    val editable = mine && call == null && Instant.now().isBefore(time.plus(3, ChronoUnit.HOURS))
+    if (call != null) {
+        History(s, call, a.uid, group)
+        return
+    }
+    val editable = mine && Instant.now().isBefore(time.plus(3, ChronoUnit.HOURS))
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
     ) {
         Surface(
-            Modifier.fillMaxWidth(if (call != null) 1f else 0.85f)
+            Modifier.fillMaxWidth(0.85f)
                 .wrapContentWidth(if (mine) Alignment.End else Alignment.Start)
                 .combinedClickable(onClick = {}, onLongClick = { menu = true }),
             shape = RoundedCornerShape(18.dp),
             color =
                 if (mine) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                else MaterialTheme.colorScheme.secondaryContainer,
         ) {
-            Column(Modifier.padding(12.dp, 8.dp)) {
-                if (group && !mine) Text(m.str("sender_name"), fontWeight = FontWeight.Bold)
+            Column(Modifier.width(IntrinsicSize.Max).padding(s.metric("card_padding").dp, 8.dp)) {
+                if (group && !mine)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val sender =
+                            chat?.items("members")?.find {
+                                it.str("user_id") == m.str("sender_user_id")
+                            }
+                                ?: chat?.items("bots")?.find {
+                                    it.str("bot_id") == m.str("sender_bot_id")
+                                }
+                        Avatar(a, sender, m.str("sender_name"), s.metric("message_avatar"))
+                        Text(
+                            m.str("sender_name"),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = s.metric("author").sp,
+                        )
+                    }
                 m.optJSONObject("quote")?.let {
                     Text(
                         "│ " + it.str("name") + " · " + it.str("text"),
@@ -458,39 +511,26 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                         fontStyle = FontStyle.Italic,
                     )
                 }
-                if (call != null) {
-                    var extra by remember { mutableIntStateOf(0) }
-                    if (call.optBoolean("active"))
-                        LaunchedEffect(call) {
-                            while (isActive) {
-                                delay(1000)
-                                extra++
-                            }
-                        }
-                    Text(call.str("name") + " · " + callLabel(call))
-                    val key = if (call.optBoolean("answered")) "talk_seconds" else "wait_seconds"
-                    Text(duration(call.optInt(key) + extra))
-                } else {
-                    if (text.isNotBlank()) Formatted(h, text)
-                    for (f in m.items("attachments")) Media(h, a, f, false)
-                    for (b in m.items("buttons")) {
-                        var ask by remember { mutableStateOf(false) }
-                        fun act() {
-                            h.task { a.post("messages/" + m.id + "/actions/" + Uri.encode(b.id)) }
-                        }
-                        OutlinedButton({
-                            if (b.str("confirm").isNotBlank()) ask = true else act()
-                        }) {
-                            Text(b.str("label"))
-                        }
-                        if (ask) Confirm(b.str("confirm"), { ask = false }) { act() }
+                if (text.isNotBlank()) Formatted(h, text)
+                for (f in m.items("attachments")) Media(h, a, f, false)
+                for (b in m.items("buttons")) {
+                    var ask by remember { mutableStateOf(false) }
+                    fun act() {
+                        h.task { a.post("messages/" + m.id + "/actions/" + Uri.encode(b.id)) }
                     }
+                    OutlinedButton({
+                        if (b.str("confirm").isNotBlank()) ask = true else act()
+                    }) {
+                        Text(b.str("label"), fontSize = s.metric("bot_button").sp)
+                    }
+                    if (ask) Confirm(b.str("confirm"), { ask = false }) { act() }
                 }
                 Row(
-                    Modifier.align(Alignment.End),
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (mine && call == null) {
+                    if (mine) {
                         val others =
                             chat?.items("members").orEmpty().filter { it.str("user_id") != a.uid }
                         val readers = others.filter { u ->
@@ -505,9 +545,14 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                             fontSize = s.metric("time").sp,
                         )
                         DropdownMenu(show, { show = false }) {
-                            Row { readers.forEach { Avatar(a, it, it.str("display_name"), 30) } }
+                            Row {
+                                readers.forEach {
+                                    Avatar(a, it, it.str("display_name"), s.metric("read_avatar"))
+                                }
+                            }
                         }
                     }
+                    Spacer(Modifier.weight(1f))
                     if (m.str("edited_at").isNotBlank())
                         Text(t("edited"), fontSize = s.metric("time").sp)
                     Text(stamp(m.str("created_at")), fontSize = s.metric("time").sp)
@@ -547,7 +592,7 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                                 d.save()
                             },
                         )
-                    if (mine && call == null)
+                    if (mine)
                         DropdownMenuItem(
                             text = { Text(t("Delete")) },
                             onClick = {
@@ -585,7 +630,7 @@ fun Media(h: Hub, a: Account, f: Obj, local: Boolean) {
     val image =
         name.substringAfterLast('.', "").lowercase() in
             listOf("png", "jpg", "jpeg", "webp", "gif", "avif", "heic")
-    val play = h.listening
+    val s = h.config
     suspend fun file() =
         if (local && f.str("local").isNotEmpty()) File(f.str("local")) else a.file(h.app, f.id)
     val save =
@@ -604,63 +649,40 @@ fun Media(h: Hub, a: Account, f: Obj, local: Boolean) {
         val model by produceState<File?>(null, a, f) { value = runCatching { file() }.getOrNull() }
         Box {
             model?.let { Picture(it) }
+                ?: Text(name, Modifier.padding(bottom = if (local) 0.dp else 52.dp))
             if (!local)
                 Surface(
-                    Modifier.align(Alignment.BottomEnd),
+                    Modifier.align(Alignment.BottomEnd).padding(5.dp),
                     shape = RoundedCornerShape(10.dp),
                     color = Color.Black.copy(alpha = .65f),
                     contentColor = Color.White,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(size, Modifier.padding(start = 8.dp))
+                        Text(size, Modifier.padding(start = 8.dp), fontSize = s.metric("bytes").sp)
                         Tool(Icons.Default.FileDownload, "Save") { save.launch(name) }
                     }
                 }
-            else if (model == null) Text(name)
         }
     } else if (voice(f)) {
-        val active = play.playing == f.id.ifEmpty { f.str("local") }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Tool(
-                if (active && !play.paused) Icons.Default.Pause else Icons.Default.PlayArrow,
-                "Play",
-            ) {
-                val rest =
-                    if (local) emptyList()
-                    else
-                        h.messages
-                            .flatMap { it.items("attachments") }
-                            .filter(::voice)
-                            .dropWhile { it.id != f.id }
-                            .drop(1)
-                play.play(a, f, rest)
-            }
-            Column(Modifier.weight(1f)) {
-                if (active) Slider(play.progress, play::seek)
-                Text(if (active) duration(play.seconds) else t("Voice message"))
-            }
-            if (active)
-                TextButton({
-                    h.config["speed"] =
-                        when (h.config.number("speed", 10)) {
-                            10 -> "15"
-                            15 -> "20"
-                            else -> "10"
-                        }
-                    play.speed()
-                }) {
-                    Text((h.config.number("speed", 10) / 10f).toString() + "×")
-                }
-            if (!local) Tool(Icons.Default.FileDownload, "Save") { save.launch(name) }
-        }
+        VoicePlayer(h, a, f, local) { save.launch(name) }
     } else
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Icon(Icons.Default.InsertDriveFile, null)
-                Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Row(
+            Modifier.widthIn(min = 170.dp, max = 280.dp).padding(end = if (local) 24.dp else 0.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Default.InsertDriveFile, null, Modifier.size(38.dp))
+                Text(
+                    name,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    fontSize = s.metric("filename").sp,
+                    textAlign = TextAlign.Center,
+                )
             }
-            Column {
-                Text(size)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(size, fontSize = s.metric("bytes").sp)
                 if (!local) Tool(Icons.Default.FileDownload, "Save") { save.launch(name) }
             }
         }
@@ -672,7 +694,7 @@ fun Picture(model: Any) {
     AsyncImage(
         model,
         null,
-        Modifier.fillMaxWidth()
+        Modifier.width(288.dp)
             .heightIn(min = 80.dp, max = 320.dp)
             .clip(RoundedCornerShape(12.dp))
             .clickable { open = true },
@@ -708,146 +730,4 @@ fun Picture(model: Any) {
                 }
             }
         }
-}
-
-private val md = Parser.builder().build()
-private val html = HtmlRenderer.builder().build()
-private val plain = Regex("""https?://[^\s<>()]+""", RegexOption.IGNORE_CASE)
-
-fun youtube(host: String) =
-    host.lowercase() in
-        setOf("youtube.com", "youtu.be", "www.youtube.com", "m.youtube.com", "music.youtube.com")
-
-fun web(raw: String) = runCatching {
-    java.net.URI(raw).let {
-        it.host != null && it.rawUserInfo == null && it.scheme in listOf("https", "http")
-    }
-}
-    .getOrDefault(false)
-
-fun preview(raw: String): String? {
-    if (!web(raw)) return null
-    val uri = java.net.URI(raw)
-    if (!youtube(uri.host)) return null
-    val id =
-        if (
-            uri.host == "youtu.be" ||
-                uri.path.startsWith("/shorts/") ||
-                uri.path.startsWith("/live/")
-        )
-            uri.path.substringAfterLast('/')
-        else uri.query?.split('&')?.find { it.startsWith("v=") }?.drop(2)
-    return id?.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{11}")) }
-        ?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
-}
-
-@Composable
-fun Formatted(h: Hub, raw: String) {
-    val tone = LocalContentColor.current
-    val open = LocalUriHandler.current
-    val (styled, images) =
-        remember(raw, tone) {
-            val doc = Jsoup.parseBodyFragment(html.render(md.parse(raw)))
-            val urls = mutableListOf<String>()
-            val pictures = mutableListOf<String>()
-            val rich = buildAnnotatedString {
-                fun link(url: String, title: String?) {
-                    if (!web(url)) {
-                        append(title ?: url)
-                        return
-                    }
-                    urls.add(url)
-                    val host = java.net.URI(url).host
-                    val label = title ?: if (youtube(host)) "YouTube" else host
-                    val style =
-                        SpanStyle(
-                            fontWeight = FontWeight.Bold,
-                            textDecoration = TextDecoration.Underline,
-                            background =
-                                if (title == null) tone.copy(alpha = .12f) else Color.Transparent,
-                        )
-                    withLink(
-                        LinkAnnotation.Clickable(url, TextLinkStyles(style)) {
-                            runCatching { open.openUri(url) }
-                        }
-                    ) {
-                        append(label)
-                    }
-                }
-                fun show(node: org.jsoup.nodes.Node, depth: Int) {
-                    if (depth > 32) return
-                    if (node is org.jsoup.nodes.TextNode) {
-                        val v = node.wholeText
-                        var last = 0
-                        plain.findAll(v).forEach { m ->
-                            append(v.substring(last, m.range.first))
-                            val url = m.value.trimEnd('.', ',', '!', ':', ';')
-                            link(url, null)
-                            last = m.range.first + url.length
-                        }
-                        append(v.substring(last))
-                    } else if (node is org.jsoup.nodes.Element) {
-                        val tag = node.normalName()
-                        when (tag) {
-                            "script",
-                            "style",
-                            "object",
-                            "iframe",
-                            "embed",
-                            "video",
-                            "audio",
-                            "form" -> return
-                            "a" -> {
-                                link(node.attr("href"), node.text())
-                                return
-                            }
-                            "img" -> {
-                                val src = node.attr("src")
-                                if (web(src) && src.startsWith("https://")) pictures.add(src)
-                                return
-                            }
-                            "br" -> {
-                                append("\n")
-                                return
-                            }
-                            "li" -> append("• ")
-                            "blockquote" -> append("│ ")
-                        }
-                        val style =
-                            when (tag) {
-                                "b",
-                                "strong",
-                                "h1",
-                                "h2",
-                                "h3",
-                                "h4" -> SpanStyle(fontWeight = FontWeight.Bold)
-                                "i",
-                                "em" -> SpanStyle(fontStyle = FontStyle.Italic)
-                                "u" -> SpanStyle(textDecoration = TextDecoration.Underline)
-                                "s",
-                                "del" -> SpanStyle(textDecoration = TextDecoration.LineThrough)
-                                "code",
-                                "pre" ->
-                                    SpanStyle(
-                                        fontFamily = FontFamily.Monospace,
-                                        background = tone.copy(alpha = .1f),
-                                    )
-                                else -> SpanStyle()
-                            }
-                        withStyle(style) { node.childNodes().forEach { show(it, depth + 1) } }
-                    }
-                }
-                show(doc.body(), 0)
-            }
-            urls.singleOrNull()?.let(::preview)?.let { pictures.add(it) }
-            rich to pictures.take(8)
-        }
-    val single = plain.matches(raw)
-    if (!single && styled.isNotBlank()) Text(styled, fontSize = h.config.metric("message").sp)
-    images.forEach { url ->
-        var load by remember(url) { mutableStateOf(false) }
-        if (load || h.config.flag("external", true)) Picture(url)
-        else TextButton({ load = true }) { Text(t("Load image")) }
-    }
-    if (single) Text(styled, fontSize = h.config.metric("message").sp)
 }

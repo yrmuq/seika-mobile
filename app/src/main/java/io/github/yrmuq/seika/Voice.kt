@@ -191,7 +191,9 @@ class Listening(val h: Hub) : SensorEventListener {
     var progress by mutableFloatStateOf(0f)
     var seconds by mutableIntStateOf(0)
 
-    fun play(a: Account, f: Obj, rest: List<Obj> = emptyList()) {
+    private var pending = 0f
+
+    fun play(a: Account, f: Obj, rest: List<Obj> = emptyList(), from: Float = 0f) {
         val id = f.id.ifEmpty { f.str("local") }
         if (playing == id) {
             player?.let {
@@ -202,14 +204,22 @@ class Listening(val h: Hub) : SensorEventListener {
         }
         stop()
         playing = id
+        pending = from
         timer = h.task {
             try {
                 val file = if (f.id.isBlank()) File(id) else a.file(h.app, id)
                 val p = MediaPlayer()
+                try {
+                    withContext(Dispatchers.IO) {
+                        p.setDataSource(file.path)
+                        p.prepare()
+                    }
+                } catch (e: Exception) {
+                    p.release()
+                    throw e
+                }
                 player = p
-                p.setDataSource(file.path)
-                withContext(Dispatchers.IO) { p.prepare() }
-                if (player !== p) return@task
+                if (pending > 0f) seek(pending)
                 p.setOnCompletionListener {
                     stop()
                     if (rest.isNotEmpty() && h.config.flag("next", true))
@@ -226,14 +236,16 @@ class Listening(val h: Hub) : SensorEventListener {
                     delay(150)
                 }
             } catch (e: Exception) {
-                if (playing == id) stop()
+                if (e !is CancellationException && playing == id) stop()
                 throw e
             }
         }
     }
 
     fun seek(v: Float) {
-        player?.let { it.seekTo((v * it.duration).toInt()) }
+        pending = v.coerceIn(0f, 1f)
+        progress = pending
+        player?.let { it.seekTo((pending * it.duration).toLong(), MediaPlayer.SEEK_CLOSEST) }
     }
 
     fun speed() {
@@ -279,6 +291,7 @@ class Listening(val h: Hub) : SensorEventListener {
         player?.release()
         player = null
         playing = ""
+        seconds = 0
         progress = 0f
         paused = false
     }

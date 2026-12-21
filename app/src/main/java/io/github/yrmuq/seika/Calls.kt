@@ -49,6 +49,44 @@ class Calls(val hub: Hub) {
     private var heartbeat: Job? = null
     private var screenAudio: ScreenAudioCapturer? = null
     val dsp = Processor()
+    var started by mutableStateOf(java.time.Instant.now())
+    val lastRing = mutableStateMapOf<String, Int>()
+    val indicators = mutableStateMapOf<String, Pair<Boolean, Boolean>>()
+    var output by mutableFloatStateOf(1f)
+
+    private fun announce() {
+        val local = room?.localParticipant ?: return
+        val packet = byteArrayOf(if (muted) 1 else 0, if (output == 0f) 1 else 0)
+        hub.scope.launch { runCatching { local.publishData(packet, topic = "seika-audio") } }
+    }
+
+    fun volume(level: Float) {
+        val changed = (output == 0f) != (level == 0f)
+        output = level
+        subscribe()
+        if (changed) announce()
+    }
+
+    private fun receive(event: RoomEvent.DataReceived) {
+        val id = event.participant?.identity?.value ?: return
+        when (event.topic) {
+            "seika-audio" ->
+                if (event.data.size == 2 && event.data.all { it.toInt() in 0..1 })
+                    indicators[id] = (event.data[0].toInt() == 1) to (event.data[1].toInt() == 1)
+            "seika-ctrl" ->
+                if (
+                    sharing &&
+                        event.data.contentEquals("seika:stop_screen".toByteArray()) &&
+                        hub.chats.any {
+                            it.id == chat &&
+                                it.str("kind") == "direct" &&
+                                it.items("members").any { m -> m.str("user_id") == id }
+                        }
+                )
+                    share(null)
+        }
+    }
+
     val volumes = mutableStateMapOf<String, Float>()
     val hidden = mutableStateListOf<String>()
     private val telecom by lazy {
@@ -66,7 +104,9 @@ class Calls(val hub: Hub) {
             incoming?.let { hub.alerts.cancelCall(a, it.call) }
             if (hub.active !== a) hub.choose(a)
             if (hub.selected != id) hub.open(id)
+            started = java.time.Instant.now()
             owner = a
+            if (incoming == null) hub.cue(Cue.Dial)
             chat = id
             connection = uuid()
             minimized = false
@@ -77,6 +117,9 @@ class Calls(val hub: Hub) {
                     else "join?connection=$connection&call=${incoming.call}"
                 val details = a.post("chats/$id/call/$request")
                 call = details.getString("call_id")
+                started =
+                    runCatching { java.time.Instant.parse(details.str("started_at")) }
+                        .getOrDefault(started)
                 hub.alerts.service()
                 LiveKit.init(app)
                 val encryption = E2EEOptions()
@@ -110,6 +153,14 @@ class Calls(val hub: Hub) {
                     hub.scope.launch {
                         r.events.collect { event ->
                             if (r !== room) return@collect
+                            when (event) {
+                                is RoomEvent.DataReceived -> receive(event)
+                                is RoomEvent.ParticipantConnected,
+                                is RoomEvent.Reconnected -> announce()
+                                is RoomEvent.ParticipantDisconnected ->
+                                    event.participant.identity?.value?.let { indicators.remove(it) }
+                                else -> Unit
+                            }
                             if (event is RoomEvent.Disconnected) hub.task { end() }
                             else {
                                 update()
@@ -150,13 +201,15 @@ class Calls(val hub: Hub) {
                 a.post("chats/$id/call/connected?connection=$connection")
                 update()
                 subscribe()
+                announce()
                 heartbeat =
                     hub.scope.launch {
                         while (isActive) {
                             delay(25000)
+                            announce()
                             runCatching {
-                                    a.post("chats/$id/call/connected?connection=$connection")
-                                }
+                                a.post("chats/$id/call/connected?connection=$connection")
+                            }
                                 .onFailure {
                                     if (it is retrofit2.HttpException && it.code() in 400..499)
                                         hub.task { end() }
@@ -229,7 +282,9 @@ class Calls(val hub: Hub) {
                         else -> true
                     }
                 if (pub.isDesired != wanted) pub.setSubscribed(wanted)
-                (pub.track as? RemoteAudioTrack)?.setVolume((volumes[uid] ?: 1f).toDouble())
+                (pub.track as? RemoteAudioTrack)?.setVolume(
+                    ((volumes[uid] ?: 1f) * output).coerceAtMost(2f).toDouble()
+                )
             }
         }
     }
@@ -251,24 +306,53 @@ class Calls(val hub: Hub) {
 
     fun mic(enabled: Boolean) = hub.task {
         if (room?.localParticipant?.setMicrophoneEnabled(enabled) == true) {
+            if (muted == enabled) hub.cue(if (enabled) Cue.Unmuted else Cue.Muted)
             muted = !enabled
+            announce()
             audio()
         }
     }
 
-    fun cam(enabled: Boolean): Job = hub.task {
-        if (enabled && blocked) return@task
-        camera = enabled
-        hub.alerts.service()
+    private val cameraLock = Mutex()
+
+    private suspend fun setCamera(p: LocalParticipant, enabled: Boolean): Boolean {
+        if (!enabled || p.getTrackPublication(Track.Source.CAMERA) != null)
+            return p.setCameraEnabled(enabled)
+        val track = p.createVideoTrack(videoProcessor = CameraFilter(hub.config))
+        var ok = false
         try {
-            camera = room?.localParticipant?.setCameraEnabled(enabled) == true && enabled
-            if (camera && blocked) cam(false)
-            update()
-        } catch (e: Exception) {
-            camera = false
-            throw e
+            track.start()
+            track.startCapture()
+            ok = p.publishVideoTrack(track)
+            return ok
         } finally {
+            if (!ok) {
+                track.stopCapture()
+                track.dispose()
+            }
+        }
+    }
+
+    fun cam(enabled: Boolean): Job = hub.task {
+        cameraLock.withLock {
+            val p = room?.localParticipant ?: return@task
+            if (camera == enabled) return@task
+            if (enabled && blocked) return@task
+            camera = enabled
             hub.alerts.service()
+            try {
+                val ok = setCamera(p, enabled)
+                if (room?.localParticipant !== p) return@task
+                camera = ok && enabled
+                if (ok) hub.cue(if (enabled) Cue.Camera else Cue.StopCamera)
+                if (camera && blocked) cam(false)
+                update()
+            } catch (e: Exception) {
+                camera = false
+                throw e
+            } finally {
+                hub.alerts.service()
+            }
         }
     }
 
@@ -290,6 +374,7 @@ class Calls(val hub: Hub) {
                         onStop = { hub.scope.launch { if (sharing) share(null) } },
                     )
                 sharing = p.setScreenShareEnabled(true, params)
+                if (sharing) hub.cue(Cue.Share)
                 if (sharing && hub.config.flag("screenAudio")) {
                     screenAudio =
                         ScreenAudioCapturer.createFromScreenShareTrack(
@@ -304,6 +389,7 @@ class Calls(val hub: Hub) {
                 screenAudio = null
                 audio()
                 p.setScreenShareEnabled(false)
+                hub.cue(Cue.StopShare)
             }
             update()
         }
@@ -339,6 +425,10 @@ class Calls(val hub: Hub) {
         chat = ""
         owner = null
         participants = emptyList()
+        if (joined) hub.cue(Cue.End)
+        indicators.clear()
+        lastRing.clear()
+        output = 1f
         volumes.clear()
         hidden.clear()
         camera = false

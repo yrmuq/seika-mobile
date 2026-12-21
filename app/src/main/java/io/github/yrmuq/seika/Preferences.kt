@@ -88,241 +88,279 @@ fun Range(
 fun Preferences(h: Hub, a: Account, close: () -> Unit) {
     val s = h.config
     val ctx = LocalContext.current
-    var tab by remember { mutableStateOf("General") }
-    val tabs =
-        listOf(
-            "General",
-            "Theme",
-            "Sound",
-            "Camera",
-            "Notifications",
-            "Privacy",
-            "Storage",
-            "About",
-        ) + if (s.flag("dev")) listOf("Dev") else emptyList()
-    BackHandler(onBack = close)
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Tool(Icons.Default.Close, "Close", action = close)
-            Heading(t("Settings"))
-        }
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            for (name in tabs) FilterChip(tab == name, { tab = name }, label = { Text(t(name)) })
-        }
-        key(tab) {
-            Column(
-                Modifier.widthIn(max = s.metric("settings_width").dp)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                when (tab) {
-                    "General" -> {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Avatar(
-                                a,
-                                a.user,
-                                a.user.str("display_name"),
-                                s.metric("profile_avatar"),
+    var tab by remember { mutableStateOf("") }
+    val sections =
+        linkedMapOf(
+            "General" to Icons.Default.Settings,
+            "Theme" to Icons.Default.Palette,
+            "Sound" to Icons.Default.VolumeUp,
+            "Camera" to Icons.Default.Videocam,
+            "Notifications" to Icons.Default.Notifications,
+            "Security" to Icons.Default.Lock,
+            "Storage" to Icons.Default.Storage,
+            "About" to Icons.Default.Info,
+        )
+    if (s.flag("dev")) sections["Dev"] = Icons.Default.Build
+    fun back() {
+        if (tab == "") close() else tab = ""
+    }
+    BackHandler { back() }
+    SlidingPages(tab) { section ->
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Tool(Icons.Default.KeyboardArrowLeft, "Back") { back() }
+                Heading(t(section.ifBlank { "Settings" }))
+            }
+            if (section == "") {
+                Column(
+                    Modifier.widthIn(max = s.metric("settings_width").dp)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    for ((title, icon) in sections) {
+                        ListItem(
+                            headlineContent = { Text(t(title), fontSize = s.metric("menu").sp) },
+                            leadingContent = { Icon(icon, null) },
+                            modifier = Modifier.clickable { tab = title },
+                        )
+                    }
+                }
+            } else
+                Column(
+                    Modifier.widthIn(max = s.metric("settings_width").dp)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    when (section) {
+                        "General" -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Avatar(
+                                    a,
+                                    a.user,
+                                    a.user.str("display_name"),
+                                    s.metric("profile_avatar"),
+                                )
+                                Column {
+                                    Heading(a.user.str("display_name"))
+                                    Text("@" + a.user.str("username"))
+                                }
+                            }
+                            AvatarPicker(h, a, "users/me")
+                            var login by remember { mutableStateOf(a.user.str("username")) }
+                            Form(login, "Username") { login = it }
+                            var name by remember { mutableStateOf(a.user.str("display_name")) }
+                            Form(name, "Name") { name = it }
+                            if (
+                                (name != a.user.str("display_name") ||
+                                    login != a.user.str("username")) &&
+                                    name.isNotBlank() &&
+                                    login.isNotBlank()
                             )
-                            Column {
-                                Heading(a.user.str("display_name"))
-                                Text("@" + a.user.str("username"))
+                                Button({
+                                    h.task {
+                                        val user =
+                                            Obj(
+                                                a.request(
+                                                    "users/me",
+                                                    "PATCH",
+                                                    json(
+                                                        "display_name" to name,
+                                                        "username" to login,
+                                                    ),
+                                                )
+                                            )
+                                        a.data.put("user", user)
+                                        a.persist()
+                                        h.reload()
+                                        close()
+                                    }
+                                }) {
+                                    Text(t("Save"))
+                                }
+                            Choice(
+                                "Language",
+                                s["language"],
+                                mapOf("" to "System", "en" to "English", "ru" to "Русский"),
+                            ) {
+                                s["language"] = it
+                            }
+                            Toggle(s, "pip", "Auto PiP", true)
+                            Toggle(s, "external", "External images", true)
+                            Toggle(s, "screenAudio", "Share device audio")
+                            Toggle(s, "next", "Play next voice message", true)
+                            var confirm by remember { mutableStateOf(false) }
+                            TextButton({ confirm = true }) { Text(t("Sign out"), color = Red) }
+                            if (confirm)
+                                Confirm(t("Sign out"), { confirm = false }) {
+                                    close()
+                                    h.logout(a)
+                                }
+                        }
+                        "Theme" -> {
+                            Choice(
+                                "Theme",
+                                s["theme"],
+                                mapOf("" to "System", "dark" to "Dark", "light" to "Light"),
+                            ) {
+                                s["theme"] = it
+                            }
+                            Toggle(s, "material", "Material You")
+                            if (!s.flag("material")) ThemeColors(s)
+                        }
+                        "Sound" -> {
+                            Toggle(s, "cues", "Call sounds", true)
+                            Range(s, "mic", "Microphone", 100, 200) { h.calls.audio() }
+                            Range(s, "noise", "Noise suppression", 25, 100) { h.calls.audio() }
+                            Range(s, "clicks", "Click suppression", 40, 100) { h.calls.audio() }
+                            val permission = permission(RECORD_AUDIO)
+                            var testing by remember { mutableStateOf(false) }
+                            LaunchedEffect(testing, h.visible) {
+                                if (testing && h.visible)
+                                    try {
+                                        testMic(s)
+                                    } catch (e: Exception) {
+                                        if (isActive) h.error = t("Test failed")
+                                        testing = false
+                                    }
+                            }
+                            Button(
+                                { if (testing) testing = false else permission { testing = true } },
+                                enabled = h.calls.owner == null,
+                            ) {
+                                Text(if (testing) t("Stop") else t("Test"))
+                            }
+                            Range(s, "delay", "Delay", 300, 3000, " ms")
+                        }
+                        "Camera" -> {
+                            val camera = permission(CAMERA)
+                            val manager = ctx.getSystemService(CameraManager::class.java)
+                            val options = remember {
+                                mapOf("" to "System") +
+                                    manager.cameraIdList.associateWith { id ->
+                                        val info = manager.getCameraCharacteristics(id)
+                                        val position =
+                                            when (info[CameraCharacteristics.LENS_FACING]) {
+                                                CameraCharacteristics.LENS_FACING_FRONT ->
+                                                    t("Front")
+                                                CameraCharacteristics.LENS_FACING_BACK -> t("Rear")
+                                                else -> t("External")
+                                            }
+                                        "$position · $id"
+                                    }
+                            }
+                            Choice("Camera", s["camera"], options) { s["camera"] = it }
+                            var testing by remember { mutableStateOf(false) }
+                            Button(
+                                { if (testing) testing = false else camera { testing = true } },
+                                enabled = h.calls.owner == null,
+                            ) {
+                                Text(if (testing) t("Stop") else t("Test"))
+                            }
+                            if (testing && h.visible && h.calls.owner == null) {
+                                CameraPreview(s)
+                                CameraControls(s)
                             }
                         }
-                        var name by remember { mutableStateOf(a.user.str("display_name")) }
-                        Form(name, "Name") { name = it }
-                        if (name != a.user.str("display_name"))
+                        "Notifications" -> {
+                            val modes =
+                                linkedMapOf(
+                                    "websocket" to "WebSocket",
+                                    "unifiedpush" to "UnifiedPush",
+                                )
+                            if (BuildConfig.FLAVOR == "full") modes["firebase"] = "Firebase"
+                            Choice("Delivery", s.mode(a), modes) { h.alerts.enable(a, it) }
+                            Choice(
+                                "Preview",
+                                s[a.key + ".privacy"],
+                                mapOf("0" to "Full text", "1" to "Sender", "2" to "Hidden"),
+                            ) {
+                                s[a.key + ".privacy"] = it
+                            }
+                            TextButton({
+                                ctx.startActivity(
+                                    Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                        .putExtra(
+                                            AndroidSettings.EXTRA_APP_PACKAGE,
+                                            ctx.packageName,
+                                        )
+                                )
+                            }) {
+                                Text(t("System notifications"))
+                            }
+                            TextButton({
+                                ctx.startActivity(
+                                    Intent(
+                                        AndroidSettings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                                        Uri.parse("package:" + ctx.packageName),
+                                    )
+                                )
+                            }) {
+                                Text(t("Incoming call"))
+                            }
+                        }
+                        "Security" -> Security(h)
+                        "Storage" -> {
+                            Range(s, "days", "Keep files", 30, 365, " " + t("days"))
+                            Range(s, "gb", "Cache limit", 5, 64, " GB")
                             Button({
                                 h.task {
-                                    val user =
-                                        Obj(
-                                            a.request(
-                                                "users/me",
-                                                "PATCH",
-                                                json("display_name" to name),
-                                            )
-                                        )
-                                    a.data.put("user", user)
-                                    a.persist()
-                                    h.reload()
-                                    close()
+                                    withContext(Dispatchers.IO) {
+                                        File(ctx.cacheDir, a.key).deleteRecursively()
+                                    }
                                 }
                             }) {
-                                Text(t("Save"))
+                                Text(t("Clear cache"))
                             }
-                        Choice(
-                            "Language",
-                            s["language"],
-                            mapOf("" to "System", "en" to "English", "ru" to "Русский"),
-                        ) {
-                            s["language"] = it
-                        }
-                        Toggle(s, "pip", "Auto PiP", true)
-                        Toggle(s, "external", "External images", true)
-                        Toggle(s, "screenAudio", "Share device audio")
-                        Toggle(s, "next", "Play next voice message", true)
-                        var confirm by remember { mutableStateOf(false) }
-                        TextButton({ confirm = true }) { Text(t("Sign out"), color = Red) }
-                        if (confirm)
-                            Confirm(t("Sign out"), { confirm = false }) {
-                                close()
-                                h.logout(a)
+                            Button({ h.task { h.flush(a, retry = true) } }) {
+                                Text(t("Retry sending"))
                             }
-                    }
-                    "Theme" -> {
-                        Choice(
-                            "Theme",
-                            s["theme"],
-                            mapOf("" to "System", "dark" to "Dark", "light" to "Light"),
-                        ) {
-                            s["theme"] = it
                         }
-                        Toggle(s, "material", "Material You")
-                    }
-                    "Sound" -> {
-                        Range(s, "mic", "Microphone", 100, 200) { h.calls.audio() }
-                        Range(s, "noise", "Noise suppression", 25, 100) { h.calls.audio() }
-                        Range(s, "clicks", "Click suppression", 40, 100) { h.calls.audio() }
-                        val permission = permission(RECORD_AUDIO)
-                        var testing by remember { mutableStateOf(false) }
-                        LaunchedEffect(testing, h.visible) {
-                            if (testing && h.visible)
-                                try {
-                                    testMic(s)
-                                } catch (e: Exception) {
-                                    if (isActive) h.error = t("Test failed")
-                                    testing = false
-                                }
-                        }
-                        Button(
-                            { if (testing) testing = false else permission { testing = true } },
-                            enabled = h.calls.owner == null,
-                        ) {
-                            Text(if (testing) t("Stop") else t("Test"))
-                        }
-                        Range(s, "delay", "Delay", 300, 3000, " ms")
-                    }
-                    "Camera" -> {
-                        val camera = permission(CAMERA)
-                        val manager = ctx.getSystemService(CameraManager::class.java)
-                        val options = remember {
-                            mapOf("" to "System") +
-                                manager.cameraIdList.associateWith { id ->
-                                    val info = manager.getCameraCharacteristics(id)
-                                    val position =
-                                        when (info[CameraCharacteristics.LENS_FACING]) {
-                                            CameraCharacteristics.LENS_FACING_FRONT -> t("Front")
-                                            CameraCharacteristics.LENS_FACING_BACK -> t("Rear")
-                                            else -> t("External")
-                                        }
-                                    "$position · $id"
-                                }
-                        }
-                        Choice("Camera", s["camera"], options) { s["camera"] = it }
-                        var testing by remember { mutableStateOf(false) }
-                        Button(
-                            { if (testing) testing = false else camera { testing = true } },
-                            enabled = h.calls.owner == null,
-                        ) {
-                            Text(if (testing) t("Stop") else t("Test"))
-                        }
-                        if (testing && h.visible) CameraPreview(s)
-                    }
-                    "Notifications" -> {
-                        val modes =
-                            linkedMapOf("websocket" to "WebSocket", "unifiedpush" to "UnifiedPush")
-                        if (BuildConfig.FLAVOR == "full") modes["firebase"] = "Firebase"
-                        Choice("Delivery", s.mode(a), modes) { h.alerts.enable(a, it) }
-                        Choice(
-                            "Preview",
-                            s[a.key + ".privacy"],
-                            mapOf("0" to "Full text", "1" to "Sender", "2" to "Hidden"),
-                        ) {
-                            s[a.key + ".privacy"] = it
-                        }
-                        TextButton({
-                            ctx.startActivity(
-                                Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                    .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, ctx.packageName)
+                        "About" -> {
+                            var count by remember { mutableIntStateOf(0) }
+                            var last by remember { mutableLongStateOf(0) }
+                            Image(
+                                androidx.compose.ui.res.painterResource(R.drawable.seika),
+                                "Seika",
+                                Modifier.size(112.dp).clickable {
+                                    val now = android.os.SystemClock.elapsedRealtime()
+                                    count = if (now - last < 800) count + 1 else 1
+                                    last = now
+                                    if (count == 5) {
+                                        s["dev"] = (!s.flag("dev")).toString()
+                                        count = 0
+                                        if (s.flag("dev")) tab = "Dev"
+                                    }
+                                },
                             )
-                        }) {
-                            Text(t("System notifications"))
-                        }
-                        TextButton({
-                            ctx.startActivity(
-                                Intent(
-                                    AndroidSettings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
-                                    Uri.parse("package:" + ctx.packageName),
-                                )
+                            Heading(
+                                "Seika " + BuildConfig.VERSION_NAME + " · " + BuildConfig.FLAVOR
                             )
-                        }) {
-                            Text(t("Incoming call"))
+                            Text(a.server)
+                            HorizontalDivider()
+                            ListItem(
+                                headlineContent = { Text(t("License")) },
+                                trailingContent = { Text("GPL-3.0") },
+                            )
+                            val handler = androidx.compose.ui.platform.LocalUriHandler.current
+                            ListItem(
+                                headlineContent = { Text(t("Repository")) },
+                                trailingContent = {
+                                    Text("GitHub", color = MaterialTheme.colorScheme.primary)
+                                },
+                                modifier =
+                                    Modifier.clickable {
+                                        handler.openUri("https://github.com/yrmuq/seika-mobile")
+                                    },
+                            )
                         }
+                        else -> Developer(h)
                     }
-                    "Privacy" -> {
-                        var pin by remember { mutableStateOf("") }
-                        var old by remember { mutableStateOf("") }
-                        if (s.hasPin()) Form(old, "Current PIN", true) { old = it }
-                        Form(pin, "New PIN", true) { pin = it.filter(Char::isDigit).take(12) }
-                        Button(
-                            {
-                                if (!s.hasPin() || s.verify(old)) {
-                                    s.setPin(pin)
-                                    pin = ""
-                                    old = ""
-                                } else h.error = t("Wrong PIN")
-                            },
-                            enabled = pin.length >= 4 || s.hasPin() && pin.isEmpty(),
-                        ) {
-                            Text(if (s.hasPin() && pin.isEmpty()) t("Remove PIN") else t("Save"))
-                        }
-                        if (s.hasPin()) Toggle(s, "biometric", "Biometrics")
-                    }
-                    "Storage" -> {
-                        Range(s, "days", "Keep files", 30, 365, " " + t("days"))
-                        Range(s, "gb", "Cache limit", 5, 64, " GB")
-                        Button({
-                            h.task {
-                                withContext(Dispatchers.IO) {
-                                    File(ctx.cacheDir, a.key).deleteRecursively()
-                                }
-                            }
-                        }) {
-                            Text(t("Clear cache"))
-                        }
-                        Button({ h.task { h.flush(a, retry = true) } }) { Text(t("Retry sending")) }
-                    }
-                    "About" -> {
-                        var count by remember { mutableIntStateOf(0) }
-                        var last by remember { mutableLongStateOf(0) }
-                        Image(
-                            androidx.compose.ui.res.painterResource(R.drawable.seika),
-                            "Seika",
-                            Modifier.size(112.dp).clickable {
-                                val now = android.os.SystemClock.elapsedRealtime()
-                                count = if (now - last < 800) count + 1 else 1
-                                last = now
-                                if (count == 5) {
-                                    s["dev"] = (!s.flag("dev")).toString()
-                                    count = 0
-                                    if (s.flag("dev")) tab = "Dev"
-                                }
-                            },
-                        )
-                        Heading("Seika " + BuildConfig.VERSION_NAME + " · " + BuildConfig.FLAVOR)
-                        Text(a.server)
-                    }
-                    else -> Developer(h)
                 }
-            }
         }
     }
 }

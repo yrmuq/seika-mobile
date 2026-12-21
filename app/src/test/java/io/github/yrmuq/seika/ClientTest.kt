@@ -52,7 +52,7 @@ class ClientTest {
     @Test
     fun safeLinks() {
         val video = "zYx_54-0aAb"
-        val expected = "https://i.ytimg.com/vi/$video/hqdefault.jpg"
+        val expected = "https://i.ytimg.com/vi/$video/mqdefault.jpg"
         assertEquals(expected, preview("https://youtu.be/$video?t=600"))
         assertEquals(expected, preview("https://YouTube.com/watch?v=$video"))
         assertEquals(expected, preview("https://www.youtube.com/shorts/$video"))

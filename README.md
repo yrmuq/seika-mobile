@@ -22,7 +22,8 @@ Seika Mobile is a Kotlin and Jetpack Compose client for [Seika Server](https://g
 ## Features
 
 - Direct chats, groups, bots, replies, attachments and persistent drafts.
-- Voice notes, encrypted LiveKit calls, camera and screen sharing.
+- Voice notes with waveform seeking and adjustable speed, encrypted LiveKit calls, camera controls and screen sharing.
+- App lock with a PIN, optional Android biometrics and a configurable delay.
 - WebSocket delivery by default, optional UnifiedPush and optional Firebase in Full.
 - System, dark and light themes, Material You and adjustable interface sizes.
 
@@ -36,9 +37,16 @@ Input | Action
 Hold Send | Record a voice note. Slide up to lock recording or left to cancel.
 Release Send | Attach the recording for review.
 Tap Send | Send the draft including its attachments.
+Swipe the chat list | Switch between the available categories.
+Tap a section heading | Collapse or expand the section.
+Tap or drag across a waveform | Seek in a voice note.
 Hold a message | Open the context menu.
 Tap the About logo five times | Show or hide Dev settings.
 Tap your avatar | Switch or add an account.
+
+Choose a 4, 6 or 8 digit PIN under **Settings → Security**. Enabling fingerprint unlock requires a PIN for fallback. Incoming calls remain accessible while chats are locked.
+
+Disable **Settings → General → External images** to require a tap before fetching link previews and remote images. Chat attachments still load from your server.
 
 Allow microphone access before recording. Android requests consent for each new projection. Locking the phone ends local screen sharing.
 

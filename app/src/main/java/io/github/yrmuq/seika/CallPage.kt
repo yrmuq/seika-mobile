@@ -74,8 +74,9 @@ fun CallPage(h: Hub) {
     var volume by remember { mutableStateOf("") }
     var index by remember { mutableIntStateOf(0) }
     var absent by remember { mutableStateOf(false) }
-    var seconds by remember { mutableIntStateOf(0) }
-    val last = remember(c.call) { mutableStateMapOf<String, Int>() }
+    fun elapsed() = Duration.between(c.started, Instant.now()).seconds.coerceAtLeast(0).toInt()
+    var seconds by remember(c.started) { mutableIntStateOf(elapsed()) }
+    val last = c.lastRing
     val list = c.participants
     c.revision
     val streams = list.filter {
@@ -89,14 +90,14 @@ fun CallPage(h: Hub) {
             it.str("user_id") != a.uid && list.none { p -> p.identity?.value == it.str("user_id") }
         }
     fun redial(uid: String) {
-        if (seconds - (last[uid] ?: -20) < 15) return
+        if (seconds - (last[uid] ?: -20) < 10) return
         last[uid] = seconds
         h.task { a.post("chats/" + c.chat + "/call/ring/" + uid + "?call=" + c.call) }
     }
     LaunchedEffect(c.call) {
         while (isActive) {
             delay(1000)
-            seconds++
+            seconds = elapsed()
         }
     }
     LaunchedEffect(missing.size) { if (missing.isEmpty()) absent = false }
@@ -116,7 +117,7 @@ fun CallPage(h: Hub) {
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Tool(Icons.Default.KeyboardArrowDown, "Minimize") { c.minimized = true }
-            Text(duration(seconds), Modifier.weight(1f))
+            Text(duration(seconds), Modifier.weight(1f), fontSize = s.metric("call_status").sp)
             if (group && missing.isNotEmpty())
                 Tool(
                     Icons.Default.Person,
@@ -136,6 +137,10 @@ fun CallPage(h: Hub) {
                     bt { route = true }
                 }
                 DropdownMenu(route, { route = false }) {
+                    Column(Modifier.width(214.dp).padding(horizontal = 16.dp)) {
+                        Text(t("Volume") + " · " + (c.output * 100).toInt() + "%")
+                        Slider(c.output, c::volume, valueRange = 0f..2f)
+                    }
                     c.endpoints.forEach { e ->
                         DropdownMenuItem(
                             text = { Text(e.name.toString()) },
@@ -198,11 +203,19 @@ fun CallPage(h: Hub) {
                                     LiveVideo(r, track)
                                 }
                             else Avatar(a, person, title, s.metric("call_avatar"))
-                            Text(title, fontSize = s.metric("chat_name").sp)
+                            Text(title, fontSize = s.metric("participant").sp)
                             Row {
-                                if (p.getTrackPublication(Track.Source.MICROPHONE)?.muted == true)
+                                if (
+                                    (id == a.uid && c.muted) ||
+                                        c.indicators[id]?.first == true ||
+                                        p.getTrackPublication(Track.Source.MICROPHONE)?.muted ==
+                                            true
+                                )
                                     Icon(Icons.Default.MicOff, t("Mute"), tint = Red)
-                                if (c.volumes[id] == 0f)
+                                if (
+                                    if (id == a.uid) c.output == 0f
+                                    else c.indicators[id]?.second == true
+                                )
                                     Icon(Icons.Default.VolumeOff, t("Mute"), tint = Red)
                             }
                         }
@@ -226,11 +239,11 @@ fun CallPage(h: Hub) {
                             Tool(
                                 Icons.Default.Call,
                                 "Ring again",
-                                if (seconds - (last[id] ?: -20) >= 15) Green else Color.Gray,
+                                if (seconds - (last[id] ?: -20) >= 10) Green else Color.Gray,
                             ) {
                                 redial(id)
                             }
-                            Text(m.str("display_name"))
+                            Text(m.str("display_name"), fontSize = s.metric("ring").sp)
                         }
                     }
                 }
@@ -350,9 +363,16 @@ fun CameraPreview(s: Settings) {
         val r = io.livekit.android.LiveKit.create(ctx.applicationContext)
         val track = runCatching {
             r.localParticipant
-                .createVideoTrack(options = LocalVideoTrackOptions(deviceId = id.ifBlank { null }))
-                .also { it.startCapture() }
-        }.getOrNull()
+                .createVideoTrack(
+                    videoProcessor = CameraFilter(s),
+                    options = LocalVideoTrackOptions(deviceId = id.ifBlank { null }),
+                )
+                .also {
+                    it.start()
+                    it.startCapture()
+                }
+        }
+            .getOrNull()
         if (track == null) ctx.hub.error = t("Test failed") else video = r to track
         onDispose {
             video = null
