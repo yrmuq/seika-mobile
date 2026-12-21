@@ -7,7 +7,17 @@ if [ "${FOSS:-false}" = true ]; then
     ./gradlew :app:testFossDebugUnitTest :app:assembleFossDev
     cp app/build/outputs/apk/foss/dev/app-foss-dev-unsigned.apk dist/Seika-foss-arm64-v8a.apk
 fi
+tools="$ANDROID_HOME/build-tools/36.0.0"
 for apk in dist/*.apk; do
-    "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
+    case "${apk##*/}" in
+        Seika-arm64-v8a.apk) expected=io.github.yrmuq.seika.dev ;;
+        Seika-foss-arm64-v8a.apk) expected=io.github.yrmuq.seika.foss.dev ;;
+        *) echo "Unexpected APK in development signing inputs" >&2; exit 1 ;;
+    esac
+    if [ "$("$tools/aapt2" dump packagename "$apk")" != "$expected" ]; then
+        echo "Refusing to sign $apk with the development key: expected $expected" >&2
+        exit 1
+    fi
+    "$tools/zipalign" -c -P 16 4 "$apk"
     unzip -Z1 "$apk" | grep -Fx lib/arm64-v8a/liblkjingle_peerconnection_so.so
 done

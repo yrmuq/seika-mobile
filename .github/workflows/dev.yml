@@ -113,8 +113,8 @@ jobs:
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
       - run: sdkmanager 'build-tools;36.0.0'
       - env:
-          KEY: ${{ secrets.ANDROID_DEV_KEYSTORE }}
-          STORE_PASSWORD: ${{ secrets.ANDROID_DEV_PASSWORD }}
+          KEY: ${{ secrets.SEIKA_ANDROID_DEV_KEYSTORE }}
+          STORE_PASSWORD: ${{ secrets.SEIKA_ANDROID_DEV_PASSWORD }}
           EXPECTED: ${{ needs.apk.outputs.checksum }}
         run: |
           set -euo pipefail
@@ -127,7 +127,7 @@ jobs:
           for apk in raw/*.apk; do
             output="dist/$(basename "$apk")"
             "$signer" sign --ks "$file" --ks-key-alias seika-dev --ks-pass env:STORE_PASSWORD --v4-signing-enabled false --out "$output" "$apk"
-            "$signer" verify --print-certs "$output" | grep -Fx "Signer #1 certificate SHA-256 digest: 389a2025115f1e029f7cb2a69d407fc479b1947a5a9de72334e52e1bb5c17366"
+            "$signer" verify --print-certs "$output" | grep -Fx "Signer #1 certificate SHA-256 digest: 9a2d9eb8127447dd32b733ff58e3767ccfae6dde8c862e9f6c190d2cda5e768e"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
