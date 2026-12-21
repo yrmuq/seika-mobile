@@ -1,7 +1,7 @@
 # Module Map
 
 - `app/src/main/java/io/github/yrmuq/seika/Main.kt` handles startup, navigation, permission requests, lifecycle and PiP.
-- `Home.kt`, `Conversation.kt`, `Preferences.kt` and `CallPage.kt` contain the Compose screens. `Stretch.kt` handles vertical edge pulls inside the chat pager.
+- `Home.kt`, `Conversation.kt`, `Preferences.kt` and `CallPage.kt` contain the Compose screens. `ChatActions.kt` implements the pill search bar, pulsing bot fields, multi-select action bar, mute clock, and chat action sync. `Stretch.kt` handles vertical edge pulls, top-pull search toggling, and velocity-scaled fling bounce across scrollable lists.
 - `Security.kt` implements PIN and biometric setup, unlock and delay selection. `Colors.kt` handles custom colors and Material You.
 - `History.kt` formats local dates for calls and last-seen status and renders call cards, `Profiles.kt` manages avatars, groups and bots, and `Links.kt` and `LinkMedia.kt` render formatted messages and load external images.
 - `Camera.kt` processes local camera frames. `Cues.kt` plays call actions and `Wave.kt` decodes voice notes for the seek bar.

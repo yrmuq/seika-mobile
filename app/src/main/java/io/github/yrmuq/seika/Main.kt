@@ -332,7 +332,7 @@ fun Page(title: String, back: () -> Unit, content: @Composable ColumnScope.() ->
             Heading(title)
         }
         Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+            Modifier.elasticScroll().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             content = content,
         )
@@ -353,7 +353,7 @@ fun Login(h: Hub, m: MobileModel) {
     var busy by remember { mutableStateOf(false) }
     val request = rememberLauncherForActivityResult(RequestPermission()) {}
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        Modifier.fillMaxSize().elasticScroll().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(15.dp, Alignment.CenterVertically),
     ) {
         Image(androidx.compose.ui.res.painterResource(R.drawable.seika), null, Modifier.size(76.dp))

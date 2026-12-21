@@ -4,6 +4,7 @@ import android.Manifest.permission.*
 import android.net.Uri
 import androidx.activity.compose.*
 import androidx.activity.result.contract.ActivityResultContracts.*
+import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
@@ -232,7 +233,16 @@ fun Conversation(h: Hub, a: Account, id: String) {
                 Icon(Icons.Default.Call, t("Call"), tint = Color.White)
             }
     }
-    if (search) Form(q, "Search") { q = it }
+    AnimatedVisibility(
+        search,
+        enter = expandVertically() + fadeIn(),
+        exit = shrinkVertically() + fadeOut(),
+    ) {
+        SearchPill(q, { q = it }) {
+            search = false
+            q = ""
+        }
+    }
     val ready = messages.isNotEmpty()
     val newest = messages.lastOrNull()?.id
     LaunchedEffect(newest) {
@@ -258,8 +268,9 @@ fun Conversation(h: Hub, a: Account, id: String) {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
             LazyColumn(
-                Modifier.fillMaxSize(),
+                Modifier.fillMaxSize().stretchChatList(list, reverseLayout = true),
                 list,
+                overscrollEffect = null,
                 reverseLayout = true,
                 contentPadding = PaddingValues(10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -603,7 +614,7 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
         Dialog({ select = false }) {
             Surface {
                 SelectionContainer {
-                    Text(text, Modifier.verticalScroll(rememberScrollState()).padding(16.dp))
+                    Text(text, Modifier.elasticScroll().padding(16.dp))
                 }
             }
         }

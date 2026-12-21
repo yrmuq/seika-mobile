@@ -169,7 +169,8 @@ fun CallPage(h: Hub) {
             }
         LazyVerticalGrid(
             GridCells.Adaptive(s.metric("card_width").dp),
-            Modifier.weight(1f).fillMaxWidth().padding(10.dp),
+            Modifier.weight(1f).fillMaxWidth().stretchChatList().padding(10.dp),
+            overscrollEffect = null,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {

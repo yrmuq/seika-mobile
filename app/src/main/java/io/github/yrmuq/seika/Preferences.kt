@@ -123,7 +123,7 @@ fun Preferences(h: Hub, a: Account, close: () -> Unit) {
                 Column(
                     Modifier.widthIn(max = s.metric("settings_width").dp)
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
+                        .elasticScroll()
                 ) {
                     for ((title, icon) in sections) {
                         ListItem(
@@ -137,7 +137,7 @@ fun Preferences(h: Hub, a: Account, close: () -> Unit) {
                 Column(
                     Modifier.widthIn(max = s.metric("settings_width").dp)
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
+                        .elasticScroll()
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {

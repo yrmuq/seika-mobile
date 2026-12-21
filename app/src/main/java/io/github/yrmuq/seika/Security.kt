@@ -231,7 +231,7 @@ private fun Keypad(
     }
     val gap = 12.dp
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+        Modifier.fillMaxSize().elasticScroll().padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(gap, Alignment.CenterVertically),
     ) {

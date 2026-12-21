@@ -8,6 +8,29 @@ import org.junit.Test
 
 class ParityTest {
     @Test
+    fun manualUnreadKeepsRealCountsAndMuteExpires() {
+        val chat = json("manual_unread" to true, "muted_until" to 700)
+        assertEquals(1, chat.unreadBadge())
+        assertEquals(listOf("Unread"), chatSections(listOf(chat), "All").keys.toList())
+        assertTrue(chat.muted(699))
+        assertFalse(chat.muted(700))
+        chat.put("unread_count", 4).put("muted_until", -1)
+        assertEquals(4, chat.unreadBadge())
+        assertTrue(chat.muted(9000))
+        chat.put("muted_until", 0)
+        assertFalse(chat.muted(9000))
+    }
+
+    @Test
+    fun flingOnlyBouncesAtSpeedAndInTravelDirection() {
+        assertEquals(0f, flingPull(50f, 140f))
+        val up = flingPull(-1300f, 140f)
+        assertTrue(up < 0f)
+        assertEquals(-up, flingPull(1300f, 140f))
+        assertTrue(flingPull(100000f, 140f) < 140f)
+    }
+
+    @Test
     fun edgeResistance() {
         assertEquals(0f, elasticDistance(0f, 140f))
         val first = elasticDistance(50f, 140f)

@@ -18,6 +18,9 @@
 
 - Require an explicit gender choice at registration. Display grammatical variants only in direct chat presence and derive today and yesterday from local dates.
 - Fit long names by shortening the middle of the visible label. Preserve the full attachment name when saving.
+- Open home chat search by pulling past the top edge rather than a header icon; keep the search icon inside conversations and render search inputs as autofocused pills with a leading search icon.
+- Keep multi-selected chats across category switches, suppress alerts and incoming calls for muted chats, count manual unread in section headers and unread totals, and show a dot when no new messages exist.
+- Pulse empty required bot creation fields in red instead of showing an error message.
 
 ## External Compatibility Constraints
 

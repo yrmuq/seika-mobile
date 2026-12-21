@@ -2,6 +2,8 @@ package io.github.yrmuq.seika
 
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -18,7 +20,16 @@ import kotlinx.coroutines.*
 
 internal fun elasticDistance(pull: Float, limit: Float) = limit * pull / (limit + abs(pull))
 
-private class EdgePull(private val scope: CoroutineScope) : NestedScrollConnection {
+internal fun flingPull(velocity: Float, limit: Float): Float {
+    if (abs(velocity) < limit * 3f) return 0f
+    return (velocity * .026f).coerceIn(-limit * .82f, limit * .82f)
+}
+
+private class EdgePull(
+    private val scope: CoroutineScope,
+    val limit: Float,
+    val onPull: (Float) -> Unit,
+) : NestedScrollConnection {
     var pull by mutableFloatStateOf(0f)
         private set
 
@@ -48,34 +59,69 @@ private class EdgePull(private val scope: CoroutineScope) : NestedScrollConnecti
 
     override suspend fun onPreFling(available: Velocity): Velocity {
         if (pull == 0f) return Velocity.Zero
+        onPull(pull)
+        release(pull)
+        return Velocity(0f, available.y)
+    }
+
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+        val kick = flingPull(available.y, limit)
+        if (kick == 0f || pull != 0f) return Velocity.Zero
+        release(kick, true)
+        return Velocity(0f, available.y)
+    }
+
+    private fun release(start: Float, kick: Boolean = false) {
         rebound?.cancel()
         rebound = scope.launch {
-            animate(pull, 0f, animationSpec = spring(dampingRatio = .86f, stiffness = 290f)) {
+            if (kick) animate(0f, start, animationSpec = tween(74)) { value, _ -> pull = value }
+            animate(start, 0f, animationSpec = spring(dampingRatio = .77f, stiffness = 305f)) {
                 value,
                 _ ->
                 pull = value
             }
             pull = 0f
         }
-        return Velocity(0f, available.y)
     }
 }
 
 @Composable
-internal fun Modifier.stretchChatList(state: LazyListState): Modifier {
+internal fun Modifier.elasticScroll() =
+    stretchChatList().verticalScroll(rememberScrollState(), overscrollEffect = null)
+
+@Composable
+internal fun Modifier.stretchChatList(
+    state: LazyListState? = null,
+    searchOpen: Boolean = false,
+    reverseLayout: Boolean = false,
+    onTopPull: (() -> Unit)? = null,
+): Modifier {
     val scope = rememberCoroutineScope()
-    val edge = remember(scope, state) { EdgePull(scope) }
     val limit = with(LocalDensity.current) { 140.dp.toPx() }
+    val callback by rememberUpdatedState(onTopPull)
+    val threshold by rememberUpdatedState(limit * if (searchOpen) .23f else .68f)
+    val edge =
+        remember(scope, state, limit) {
+            EdgePull(scope, limit) { amount -> if (amount >= threshold) callback?.invoke() }
+        }
     return clipToBounds().nestedScroll(edge).graphicsLayer {
         val fraction = elasticDistance(edge.pull, limit) / limit
-        // A short list ends at its last row, not at the bottom of the viewport.
-        val end =
-            if (fraction < 0f && size.height > 0f)
-                state.layoutInfo.visibleItemsInfo.lastOrNull()?.let {
-                    ((it.offset + it.size) / size.height).coerceIn(0f, 1f)
-                } ?: 1f
-            else 0f
-        transformOrigin = TransformOrigin(.5f, end)
+        // A short list ends at its last row, not at the far edge of the viewport.
+        val pivot =
+            if (reverseLayout) {
+                if (fraction > 0f && size.height > 0f)
+                    state?.layoutInfo?.visibleItemsInfo?.lastOrNull()?.let {
+                        (1f - (it.offset + it.size) / size.height).coerceIn(0f, 1f)
+                    } ?: 0f
+                else 1f
+            } else {
+                if (fraction < 0f && size.height > 0f)
+                    state?.layoutInfo?.visibleItemsInfo?.lastOrNull()?.let {
+                        ((it.offset + it.size) / size.height).coerceIn(0f, 1f)
+                    } ?: 1f
+                else 0f
+            }
+        transformOrigin = TransformOrigin(.5f, pivot)
         scaleY = 1f + .16f * abs(fraction)
         translationY = fraction * limit * .18f
     }

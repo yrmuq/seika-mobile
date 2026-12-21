@@ -117,7 +117,7 @@ class Alerts(val h: Hub) {
                 delay(1400)
                 runCatching {
                     val chat = Obj(a.request("chats/$id"))
-                    if (chat.optInt("unread_count") == 0) return@launch
+                    if (chat.muted() || chat.optInt("unread_count") == 0) return@launch
                     val m =
                         a.list("chats/$id/messages?limit=20").find { it.id == item }
                             ?: return@launch
@@ -230,6 +230,7 @@ class Alerts(val h: Hub) {
                 )
                     cancelCall(a, id)
                 else if (data.str("event") == "call.ringing") {
+                    if (Obj(a.request("chats/$chat")).muted()) return@launch
                     val name =
                         state
                             .items("participants")

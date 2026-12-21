@@ -65,7 +65,7 @@ fun Membership(h: Hub, a: Account, c: Obj, refresh: () -> Unit) {
         }
     }
     if (adding) {
-        Form(query, "Search") { query = it }
+        SearchPill(query, { query = it })
         LaunchedEffect(query) {
             delay(300)
             runCatching {

@@ -3,6 +3,7 @@ package io.github.yrmuq.seika
 import android.Manifest.permission.*
 import androidx.activity.compose.*
 import androidx.activity.result.contract.ActivityResultContracts.*
+import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -74,50 +75,84 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
     var search by remember { mutableStateOf(false) }
     var q by remember { mutableStateOf("") }
     val categories = remember(h.chats) { chatTabs(h.chats) }
+    val picked = remember(a.key) { mutableStateListOf<String>() }
+    val selected = h.chats.filter { it.id in picked }
+    val now = muteClock(h.chats)
+    LaunchedEffect(h.chats) { picked.retainAll(h.chats.map { it.id }.toSet()) }
+    fun closeSearch() {
+        search = false
+        q = ""
+    }
+    BackHandler(enabled = search && selected.isEmpty()) { closeSearch() }
+    fun toggle(id: String) {
+        if (!picked.remove(id)) picked.add(id)
+    }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    @Composable
+    fun row(chat: Obj) {
+        ChatRow(
+            h,
+            a,
+            chat,
+            chat.id in picked,
+            chat.muted(now),
+            tap = { if (picked.isEmpty()) h.open(chat.id) else toggle(chat.id) },
+            hold = {
+                keyboard?.hide()
+                toggle(chat.id)
+            },
+        )
+    }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.clickable { switcher = true }) {
-            Avatar(a, a.user, a.user.str("display_name"), s.metric("header_avatar"))
-            DropdownMenu(switcher, { switcher = false }) {
-                h.accounts.forEach { account ->
+        if (selected.isNotEmpty()) {
+            SelectionBar(h, a, selected, now) { picked.clear() }
+        } else {
+            Box(Modifier.clickable { switcher = true }) {
+                Avatar(a, a.user, a.user.str("display_name"), s.metric("header_avatar"))
+                DropdownMenu(switcher, { switcher = false }) {
+                    h.accounts.forEach { account ->
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(
+                                        account.user.str("display_name") +
+                                            "  " +
+                                            (h.unread[account.key]?.takeIf { it > 0 } ?: "")
+                                    )
+                                    Text(account.server, fontSize = 12.sp)
+                                }
+                            },
+                            onClick = {
+                                switcher = false
+                                h.choose(account)
+                            },
+                        )
+                    }
                     DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text(
-                                    account.user.str("display_name") +
-                                        "  " +
-                                        (h.unread[account.key]?.takeIf { it > 0 } ?: "")
-                                )
-                                Text(account.server, fontSize = 12.sp)
-                            }
-                        },
+                        text = { Text(t("Add account")) },
                         onClick = {
                             switcher = false
-                            h.choose(account)
+                            m.adding = true
                         },
                     )
                 }
-                DropdownMenuItem(
-                    text = { Text(t("Add account")) },
-                    onClick = {
-                        switcher = false
-                        m.adding = true
-                    },
-                )
             }
+            Spacer(Modifier.width(10.dp))
+            Box(Modifier.weight(1f)) { Heading("Seika") }
+            Tool(Icons.Default.Add, "Create") { m.find = true }
+            Tool(Icons.Default.Settings, "Settings") { m.settings = true }
         }
-        Spacer(Modifier.width(10.dp))
-        Box(Modifier.weight(1f)) { Heading("Seika") }
-        Tool(Icons.Default.Add, "Create") { m.find = true }
-        Tool(Icons.Default.Search, "Search") {
-            search = !search
-            q = ""
-        }
-        Tool(Icons.Default.Settings, "Settings") { m.settings = true }
     }
-    if (search) Form(q, "Search") { q = it }
+    AnimatedVisibility(
+        search,
+        enter = expandVertically() + fadeIn(),
+        exit = shrinkVertically() + fadeOut(),
+    ) {
+        SearchPill(q, { q = it }, ::closeSearch)
+    }
     val scope = rememberCoroutineScope()
     val pages = rememberPagerState { categories.size }
     var last by rememberSaveable(a.key) { mutableStateOf("All") }
@@ -223,14 +258,18 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
             CompositionLocalProvider(LocalViewConfiguration provides platform) {
                 val listState = rememberLazyListState()
                 LazyColumn(
-                    Modifier.fillMaxSize().stretchChatList(listState),
+                    Modifier.fillMaxSize().stretchChatList(listState, search) {
+                        if (picked.isEmpty()) {
+                            if (search) closeSearch() else search = true
+                        }
+                    },
                     state = listState,
                     overscrollEffect = null,
                 ) {
                     if (cat != "All") {
                         item("category-top") { Spacer(Modifier.height(headingHeight)) }
                         for (chats in sections.values) {
-                            items(chats, key = { it.id }) { chat -> ChatRow(h, a, chat) }
+                            items(chats, key = { it.id }) { chat -> row(chat) }
                         }
                         return@LazyColumn
                     }
@@ -259,7 +298,7 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
                                     overflow = TextOverflow.Ellipsis,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                val count = chats.sumOf { it.optInt("unread_count") }
+                                val count = chats.sumOf { it.unreadBadge() }
                                 if (count > 0)
                                     Text(
                                         count.toString(),
@@ -268,7 +307,7 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
                                     )
                             }
                         }
-                        if (!hidden) items(chats, key = { it.id }) { chat -> ChatRow(h, a, chat) }
+                        if (!hidden) items(chats, key = { it.id }) { chat -> row(chat) }
                     }
                 }
             }
@@ -295,7 +334,7 @@ fun chatSections(chats: List<Obj>, cat: String): Map<String, List<Obj>> {
             .filter { cat == "All" || category(it) == cat }
             .groupBy {
                 val k = category(it)
-                if (it.optInt("unread_count") <= 0) k
+                if (it.unreadBadge() == 0) k
                 else
                     when (k) {
                         "Groups" -> "Unread groups"
@@ -309,7 +348,15 @@ fun chatSections(chats: List<Obj>, cat: String): Map<String, List<Obj>> {
 }
 
 @Composable
-fun ChatRow(h: Hub, a: Account, chat: Obj) {
+private fun ChatRow(
+    h: Hub,
+    a: Account,
+    chat: Obj,
+    checked: Boolean,
+    muted: Boolean,
+    tap: () -> Unit,
+    hold: () -> Unit,
+) {
     val s = h.config
     val title = chat.title(a.uid)
     val group = chat.str("kind") == "group"
@@ -317,14 +364,28 @@ fun ChatRow(h: Hub, a: Account, chat: Obj) {
     Row(
         Modifier.fillMaxWidth()
             .heightIn(min = s.metric("chat_row_height").dp)
-            .clickable { h.open(chat.id) }
+            .background(
+                if (checked) MaterialTheme.colorScheme.primaryContainer
+                else androidx.compose.ui.graphics.Color.Transparent
+            )
+            .combinedClickable(onClick = tap, onLongClick = hold, onLongClickLabel = t("Select"))
             .padding(14.dp, ((s.metric("chat_row_height") - 46) / 2).coerceIn(2, 10).dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box {
             Avatar(a, peer, title, s.metric("chat_avatar"))
-            if (category(chat) == "People" && peer?.optBoolean("online") == true)
+            if (checked)
+                Icon(
+                    Icons.Default.Check,
+                    t("Selected"),
+                    Modifier.align(Alignment.BottomEnd)
+                        .size(19.dp)
+                        .background(MaterialTheme.colorScheme.primary, CircleShape)
+                        .padding(2.dp),
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                )
+            else if (category(chat) == "People" && peer?.optBoolean("online") == true)
                 Box(
                     Modifier.size(12.dp)
                         .align(Alignment.BottomEnd)
@@ -334,13 +395,23 @@ fun ChatRow(h: Hub, a: Account, chat: Obj) {
                 )
         }
         Column(Modifier.weight(1f)) {
-            Text(
-                title,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = s.metric("chat_name").sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title,
+                    Modifier.weight(1f, fill = false),
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = s.metric("chat_name").sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (muted)
+                    Icon(
+                        Icons.Default.VolumeOff,
+                        t("Notifications muted"),
+                        Modifier.padding(start = 5.dp).size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+            }
             Text(
                 chat.optJSONObject("last_call_history")?.let {
                     if (it.optBoolean("active")) t("Call started")
@@ -378,6 +449,7 @@ fun ChatRow(h: Hub, a: Account, chat: Obj) {
                 Badge {
                     Text(chat.optInt("unread_count").toString(), fontSize = s.metric("badge").sp)
                 }
+            else if (chat.optBoolean("manual_unread")) Badge(Modifier.size(10.dp))
         }
     }
 }
@@ -392,13 +464,17 @@ fun Directory(h: Hub, a: Account, close: () -> Unit) {
     var shared by remember { mutableStateOf(false) }
     val members = remember { mutableStateListOf<String>() }
     val selected = remember { mutableStateListOf<String>() }
+    var attempt by remember { mutableIntStateOf(0) }
     var token by remember { mutableStateOf("") }
     LaunchedEffect(q, mode) {
+        if (mode == 2) return@LaunchedEffect
         delay(220)
         runCatching {
             users = a.list("users?q=" + URLEncoder.encode(q, "UTF-8")).filter { it.id != a.uid }
         }
             .onFailure { if (isActive) h.error = t("Search failed") }
+    }
+    LaunchedEffect(mode) {
         if (mode != 0) runCatching { bots = a.list("bots") }
     }
     fun open(chat: Obj) {
@@ -414,13 +490,17 @@ fun Directory(h: Hub, a: Account, close: () -> Unit) {
                     {
                         mode = i
                         title = ""
+                        q = ""
+                        token = ""
+                        attempt = 0
                     },
                     label = { Text(t(v)) },
                     modifier = Modifier.weight(1f),
                 )
             }
         }
-        if (mode != 0) Form(title, "Name") { title = it }
+        if (mode == 1) Form(title, "Name") { title = it }
+        if (mode == 2) BotField(title, "Name", attempt) { title = it }
         if (mode == 1) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(shared, { shared = it })
@@ -448,10 +528,15 @@ fun Directory(h: Hub, a: Account, close: () -> Unit) {
             }
         }
         if (mode == 2) {
-            Form(q, "Username") { q = it }
+            BotField(q, "Username", attempt) { q = it }
             Button({
+                if (title.isBlank() || q.isBlank()) {
+                    attempt++
+                    return@Button
+                }
                 h.task {
-                    val result = a.post("bots", json("username" to q, "name" to title))
+                    val result =
+                        a.post("bots", json("username" to q.trim(), "name" to title.trim()))
                     token = result.str("api_token")
                     h.reload()
                     bots = a.list("bots")
@@ -460,7 +545,7 @@ fun Directory(h: Hub, a: Account, close: () -> Unit) {
                 Text(t("Create bot"))
             }
             if (token.isNotBlank()) SelectionContainer { Text(token) }
-        } else Form(q, "Search") { q = it }
+        } else SearchPill(q, { q = it })
         val items =
             when (mode) {
                 0 -> users
@@ -477,13 +562,7 @@ fun Directory(h: Hub, a: Account, close: () -> Unit) {
                         if (!set.remove(person.id)) set.add(person.id)
                     } else if (!bot)
                         h.task { open(a.post("chats/direct", json("peer_user_id" to person.id))) }
-                    else
-                        h.chats
-                            .find {
-                                it.optBoolean("is_bot_dm") &&
-                                    it.items("bots").any { b -> b.str("bot_id") == person.id }
-                            }
-                            ?.let(::open)
+                    else h.task { open(a.post("bots/${person.id}/open")) }
                 },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),

@@ -159,6 +159,7 @@ class Hub(val app: Application) {
         writing = ""
         val a = active ?: return
         if (id.isEmpty()) return
+        if (chat?.optBoolean("manual_unread") == true) task { chatAction(a, listOf(id), "open") }
         syncJob = task {
             db.get(a.key, "history/$id")?.let { messages = JSONArray(it).objects() }
             if (selected == id && active === a) sync()
@@ -172,8 +173,21 @@ class Hub(val app: Application) {
             val list = a.list("chats")
             if (chatRevision != generation) return@task
             if (active !== a) return@task
+            val incomingById = list.associateBy { it.id }
+            val cleared =
+                chats
+                    .filter { old ->
+                        val latest = incomingById[old.id]
+                        latest == null || old.str("cleared_at") != latest.str("cleared_at")
+                    }
+                    .map { it.id }
+            if (cleared.isNotEmpty()) {
+                clearAlerts(a, cleared)
+                clearLocalChats(a, cleared)
+                if (active !== a || chatRevision != generation) return@task
+            }
             chats = list
-            unread = unread + (a.key to list.sumOf { it.optInt("unread_count") })
+            unread = unread + (a.key to list.sumOf { it.unreadBadge() })
             db.put(Local(a.key, "chats", JSONArray(list).toString()))
         }
     }
@@ -429,6 +443,14 @@ class Hub(val app: Application) {
                 }
                 return
             }
+            "chat.preferences" -> {
+                val keys = p.optJSONArray("chat_ids") ?: return
+                val ids = List(keys.length()) { keys.getString(it) }
+                val action = p.str("action")
+                if (action == "delete" || (action == "mute" && p.optLong("seconds") != 0L))
+                    clearAlerts(a, ids)
+                if (action == "delete") task { clearLocalChats(a, ids) }
+            }
             "chat.read" -> if (p.str("user_id") == a.uid) alerts.dismiss(a, id)
             "message.created" ->
                 if (p.str("sender_user_id") != a.uid && p.optJSONObject("call_history") == null) {
@@ -440,7 +462,7 @@ class Hub(val app: Application) {
             if (current && (type.startsWith("message.") || type.startsWith("call."))) sync()
         } else
             task {
-                unread = unread + (a.key to a.list("chats").sumOf { it.optInt("unread_count") })
+                unread = unread + (a.key to a.list("chats").sumOf { it.unreadBadge() })
             }
     }
 }
