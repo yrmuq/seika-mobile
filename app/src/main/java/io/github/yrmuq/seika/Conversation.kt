@@ -297,7 +297,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
             val showLatest by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 } }
             if (showLatest)
                 FilledIconButton(
-                    { scope.launch { list.animateScrollToItem(0) } },
+                    { scope.launch { list.smoothScrollToBottom() } },
                     Modifier.align(Alignment.BottomCenter),
                 ) {
                     Icon(Icons.Default.ArrowDownward, t("Latest"))
@@ -627,11 +627,40 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                         )
                     }
                 m.optJSONObject("quote")?.let {
-                    Text(
-                        "│ " + it.str("name") + " · " + it.str("text"),
-                        maxLines = 2,
-                        fontStyle = FontStyle.Italic,
-                    )
+                    Surface(
+                        Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    ) {
+                        Row(
+                            Modifier.height(IntrinsicSize.Min).padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                Modifier.width(3.dp)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                            Column {
+                                Text(
+                                    it.str("name"),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = s.metric("preview").sp,
+                                )
+                                Text(
+                                    it.str("text"),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontSize = s.metric("preview").sp,
+                                    color = LocalContentColor.current.copy(alpha = 0.8f),
+                                )
+                            }
+                        }
+                    }
                 }
                 if (text.isNotBlank()) Formatted(h, text)
                 for (f in m.items("attachments")) Media(h, a, f, false)
@@ -641,9 +670,15 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                     fun act() {
                         h.task { a.post("messages/" + m.id + "/actions/" + Uri.encode(b.id)) }
                     }
-                    OutlinedButton({
-                        if (b.str("confirm").isNotBlank()) ask = true else act()
-                    }) {
+                    OutlinedButton(
+                        { if (b.str("confirm").isNotBlank()) ask = true else act() },
+                        shape = RoundedCornerShape(10.dp),
+                        colors =
+                            ButtonDefaults.outlinedButtonColors(
+                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                            ),
+                    ) {
                         Text(b.str("label"), fontSize = s.metric("bot_button").sp)
                     }
                     if (ask) Confirm(b.str("confirm"), { ask = false }) { act() }
@@ -794,44 +829,63 @@ fun Media(h: Hub, a: Account, f: Obj, local: Boolean) {
         }
     } else if (voice(f)) {
         VoicePlayer(h, a, f, local) { save.launch(name) }
-    } else
-        Row(
-            Modifier.widthIn(min = 170.dp, max = 280.dp).padding(end = if (local) 24.dp else 0.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                Modifier.weight(1f).alignBy(androidx.compose.ui.layout.LastBaseline),
-                horizontalAlignment = Alignment.CenterHorizontally,
+    } else {
+        val fileRow: @Composable () -> Unit = {
+            Row(
+                Modifier.widthIn(min = 170.dp, max = 280.dp)
+                    .padding(
+                        start = if (local) 0.dp else 10.dp,
+                        end = if (local) 24.dp else 10.dp,
+                        top = if (local) 0.dp else 8.dp,
+                        bottom = if (local) 0.dp else 8.dp,
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Default.InsertDriveFile, null, Modifier.size(38.dp))
-                Text(
-                    name,
-                    maxLines = 1,
-                    overflow = TextOverflow.MiddleEllipsis,
-                    fontSize = s.metric("filename").sp,
-                    textAlign = TextAlign.Center,
-                )
-            }
-            // The 24 dp download glyph ends at y=20. Align that edge to the filename baseline.
-            val inset = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.roundToPx() }
-            val modifier =
-                if (local) Modifier.align(Alignment.CenterVertically)
-                else Modifier.alignBy { it.measuredHeight - inset }
-            Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(size, fontSize = s.metric("bytes").sp)
-                if (!local)
-                    Icon(
-                        Icons.Default.FileDownload,
-                        t("Save"),
-                        Modifier.size(32.dp)
-                            .clickable(role = androidx.compose.ui.semantics.Role.Button) {
-                                save.launch(name)
-                            }
-                            .padding(4.dp),
+                Column(
+                    Modifier.weight(1f).alignBy(androidx.compose.ui.layout.LastBaseline),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(Icons.Default.InsertDriveFile, null, Modifier.size(38.dp))
+                    Text(
+                        name,
+                        maxLines = 1,
+                        overflow = TextOverflow.MiddleEllipsis,
+                        fontSize = s.metric("filename").sp,
+                        textAlign = TextAlign.Center,
                     )
+                }
+                // The 24 dp download glyph ends at y=20. Align that edge to the filename baseline.
+                val inset = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.roundToPx() }
+                val modifier =
+                    if (local) Modifier.align(Alignment.CenterVertically)
+                    else Modifier.alignBy { it.measuredHeight - inset }
+                Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(size, fontSize = s.metric("bytes").sp)
+                    if (!local)
+                        Icon(
+                            Icons.Default.FileDownload,
+                            t("Save"),
+                            Modifier.size(32.dp)
+                                .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                    save.launch(name)
+                                }
+                                .padding(4.dp),
+                        )
+                }
             }
         }
+        if (local) fileRow()
+        else
+            Surface(
+                Modifier.padding(vertical = 3.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            ) {
+                fileRow()
+            }
+    }
 }
 
 @Composable

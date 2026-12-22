@@ -90,11 +90,12 @@ private fun Banner(
     iconSize: Int = 12,
 ) {
     val open = LocalUriHandler.current
-    val tone = LocalContentColor.current
+    val bg = MaterialTheme.colorScheme.tertiaryContainer
+    val fg = MaterialTheme.colorScheme.onTertiaryContainer
     Row(
         (if (compact) Modifier.fillMaxSize() else Modifier.heightIn(min = height.dp))
-            .clip(RoundedCornerShape(6.dp))
-            .background(tone.copy(alpha = .12f))
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg)
             .clickable { runCatching { open.openUri(url) } }
             .padding(
                 horizontal = if (compact) 5.dp else 12.dp,
@@ -105,9 +106,10 @@ private fun Banner(
     ) {
         val icon = Modifier.size(iconSize.dp)
         if (media?.icon != null) AsyncImage(media.icon, null, icon)
-        else Icon(Icons.Default.Language, null, icon)
+        else Icon(Icons.Default.Language, null, icon, tint = fg)
         Text(
             domain(url),
+            color = fg,
             fontSize = font,
             lineHeight = font,
             maxLines = 1,
@@ -150,9 +152,11 @@ private fun loaded(
 @Composable
 fun Formatted(h: Hub, raw: String) {
     val tone = LocalContentColor.current
+    val attachBg = MaterialTheme.colorScheme.tertiaryContainer
+    val attachFg = MaterialTheme.colorScheme.onTertiaryContainer
     val open = LocalUriHandler.current
     val (styled, images, links) =
-        remember(raw, tone, h.config.metric("code"), open) {
+        remember(raw, tone, attachBg, attachFg, h.config.metric("code"), open) {
             val doc = Jsoup.parseBodyFragment(html.render(md.parse(raw)))
             val urls = mutableListOf<String>()
             val pictures = mutableListOf<String>()
@@ -281,7 +285,14 @@ fun Formatted(h: Hub, raw: String) {
                                     SpanStyle(
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = code,
-                                        background = tone.copy(alpha = .1f),
+                                        background = attachBg,
+                                        color = attachFg,
+                                    )
+                                "blockquote" ->
+                                    SpanStyle(
+                                        background = attachBg,
+                                        color = attachFg,
+                                        fontStyle = FontStyle.Italic,
                                     )
                                 else -> SpanStyle()
                             }

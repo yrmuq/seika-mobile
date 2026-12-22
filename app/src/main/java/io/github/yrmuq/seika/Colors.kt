@@ -30,10 +30,16 @@ fun Settings.paint(key: String, fallback: Color) =
     if (flag("material")) fallback else this[key].toIntOrNull()?.let { Color(it) } ?: fallback
 
 fun customTheme(s: Settings, base: ColorScheme): ColorScheme {
-    if (s.flag("material")) return base
+    val defaultAttach = base.surfaceContainer
+    if (s.flag("material"))
+        return base.copy(
+            tertiaryContainer = defaultAttach,
+            onTertiaryContainer = defaultAttach.ink(),
+        )
     val accent = s.paint("accent", base.primary)
     val mine = s.paint("outgoing", base.primaryContainer)
     val other = s.paint("incoming", base.surfaceContainerHigh)
+    val attach = s.paint("attachment", defaultAttach)
     return base.copy(
         primary = accent,
         onPrimary = accent.ink(),
@@ -41,6 +47,8 @@ fun customTheme(s: Settings, base: ColorScheme): ColorScheme {
         onPrimaryContainer = mine.ink(),
         secondaryContainer = other,
         onSecondaryContainer = other.ink(),
+        tertiaryContainer = attach,
+        onTertiaryContainer = attach.ink(),
     )
 }
 
@@ -49,9 +57,10 @@ fun ThemeColors(s: Settings) {
     val theme = MaterialTheme.colorScheme
     for ((key, label, value) in
         listOf(
-            Triple("accent", "Accent color", theme.primary),
-            Triple("outgoing", "Sent messages", theme.primaryContainer),
-            Triple("incoming", "Received messages", theme.secondaryContainer),
+            Triple("accent", "Accent", theme.primary),
+            Triple("outgoing", "Messages", theme.primaryContainer),
+            Triple("incoming", "Replies", theme.secondaryContainer),
+            Triple("attachment", "Attachments", theme.tertiaryContainer),
         )) {
         var open by remember { mutableStateOf(false) }
         Row(
@@ -72,7 +81,7 @@ fun ThemeColors(s: Settings) {
                 open = false
             }
     }
-    TextButton({ listOf("accent", "outgoing", "incoming").forEach { s[it] = "" } }) {
+    TextButton({ listOf("accent", "outgoing", "incoming", "attachment").forEach { s[it] = "" } }) {
         Text(t("Reset"))
     }
 }

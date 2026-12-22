@@ -230,7 +230,8 @@ internal fun ShareCard(h: Hub, a: Account, messageId: String, card: Obj) {
     Surface(
         Modifier.widthIn(min = 216.dp, max = 286.dp).padding(vertical = 4.dp),
         shape = RoundedCornerShape(14.dp),
-        color = scheme.surfaceContainerHigh,
+        color = scheme.tertiaryContainer,
+        contentColor = scheme.onTertiaryContainer,
         border = BorderStroke(1.dp, scheme.outlineVariant),
     ) {
         Row(
@@ -249,7 +250,7 @@ internal fun ShareCard(h: Hub, a: Account, messageId: String, card: Obj) {
                 Text(
                     subtitle,
                     fontSize = 12.sp,
-                    color = scheme.onSurfaceVariant,
+                    color = scheme.onTertiaryContainer.copy(alpha = 0.72f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

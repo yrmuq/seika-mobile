@@ -16,7 +16,62 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlinx.coroutines.*
+
+private const val BOTTOM_JUMP_WINDOW = 18
+
+internal fun scrollToBottomStep(
+    firstIndex: Int,
+    firstOffset: Int,
+    avgItemPx: Float,
+    viewportPx: Float,
+    dt: Float,
+): Float {
+    if (firstIndex <= 0 && firstOffset <= 0) return 0f
+    val clampedDt = dt.coerceIn(0.001f, 0.05f)
+    val viewport = viewportPx.coerceAtLeast(1f)
+    if (firstIndex == 0) {
+        val rem = firstOffset.toFloat()
+        val ease = rem * (1f - exp(-16f * clampedDt))
+        return ease.coerceAtLeast(minOf(rem, 2f)).coerceAtMost(rem)
+    }
+    val est = firstIndex * avgItemPx.coerceAtLeast(viewport * 0.08f) + firstOffset
+    val speed = (est * 7f).coerceIn(viewport * 2.4f, viewport * 5.5f)
+    return speed * clampedDt
+}
+
+internal suspend fun LazyListState.smoothScrollToBottom() {
+    if (firstVisibleItemIndex > BOTTOM_JUMP_WINDOW) scrollToItem(BOTTOM_JUMP_WINDOW)
+    scroll {
+        var lastNanos = withFrameNanos { it }
+        while (firstVisibleItemIndex > 0 || firstVisibleItemScrollOffset > 0) {
+            val now = withFrameNanos { it }
+            val dt = (now - lastNanos) / 1_000_000_000f
+            lastNanos = now
+            val info = layoutInfo
+            val items = info.visibleItemsInfo
+            val avg =
+                if (items.isNotEmpty()) {
+                    items.sumOf { it.size }.toFloat() / items.size + info.mainAxisItemSpacing
+                } else {
+                    0f
+                }
+            val viewport = (info.viewportEndOffset - info.viewportStartOffset).toFloat()
+            val step =
+                scrollToBottomStep(
+                    firstVisibleItemIndex,
+                    firstVisibleItemScrollOffset,
+                    avg,
+                    viewport,
+                    dt,
+                )
+            if (step <= 0f) break
+            val consumed = scrollBy(-step)
+            if (abs(consumed) < 0.01f) break
+        }
+    }
+}
 
 internal fun elasticDistance(pull: Float, limit: Float) = limit * pull / (limit + abs(pull))
 

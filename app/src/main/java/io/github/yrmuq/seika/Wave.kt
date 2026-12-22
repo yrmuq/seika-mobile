@@ -139,82 +139,95 @@ fun VoicePlayer(h: Hub, a: Account, f: Obj, local: Boolean, save: () -> Unit) {
                     .drop(1)
         p.play(a, f, rest, at)
     }
-    val color = LocalContentColor.current
-    Row(
-        Modifier.widthIn(max = (s.metric("wave_width") + if (local) 48 else 96).dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Tool(
-            if (active && !p.paused) Icons.Default.Pause else Icons.Default.PlayArrow,
-            if (active && !p.paused) "Pause" else "Play",
+    val content: @Composable () -> Unit = {
+        val color = LocalContentColor.current
+        Row(
+            Modifier.widthIn(max = (s.metric("wave_width") + if (local) 48 else 96).dp)
+                .padding(horizontal = if (local) 0.dp else 6.dp, vertical = if (local) 0.dp else 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            begin()
-        }
-        Column(Modifier.weight(1f)) {
-            val height = s.metric("wave_height")
-            Canvas(
-                Modifier.fillMaxWidth().height(height.dp).pointerInput(id) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown()
-                        fun move(x: Float) {
-                            val v = (x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                            if (p.playing == id) p.seek(v) else begin(v)
-                        }
-                        down.consume()
-                        move(down.position.x)
-                        drag(down.id) {
-                            it.consume()
-                            move(it.position.x)
+            Tool(
+                if (active && !p.paused) Icons.Default.Pause else Icons.Default.PlayArrow,
+                if (active && !p.paused) "Pause" else "Play",
+            ) {
+                begin()
+            }
+            Column(Modifier.weight(1f)) {
+                val height = s.metric("wave_height")
+                Canvas(
+                    Modifier.fillMaxWidth().height(height.dp).pointerInput(id) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            fun move(x: Float) {
+                                val v = (x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                if (p.playing == id) p.seek(v) else begin(v)
+                            }
+                            down.consume()
+                            move(down.position.x)
+                            drag(down.id) {
+                                it.consume()
+                                move(it.position.x)
+                            }
                         }
                     }
+                ) {
+                    val step = size.width / 40
+                    val progress = if (active) p.progress else 0f
+                    repeat(40) { i ->
+                        val x = (i + .5f) * step
+                        val half = max(1.dp.toPx(), (wave?.bars?.get(i) ?: 0f) * size.height * .45f)
+                        drawLine(
+                            color.copy(alpha = if (i < progress * 40) 1f else .43f),
+                            Offset(x, center.y - half),
+                            Offset(x, center.y + half),
+                            step * .62f,
+                            StrokeCap.Round,
+                        )
+                    }
                 }
-            ) {
-                val step = size.width / 40
-                val progress = if (active) p.progress else 0f
-                repeat(40) { i ->
-                    val x = (i + .5f) * step
-                    val half = max(1.dp.toPx(), (wave?.bars?.get(i) ?: 0f) * size.height * .45f)
-                    drawLine(
-                        color.copy(alpha = if (i < progress * 40) 1f else .43f),
-                        Offset(x, center.y - half),
-                        Offset(x, center.y + half),
-                        step * .62f,
-                        StrokeCap.Round,
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        duration(if (active) p.seconds else wave?.seconds ?: 0),
+                        fontSize = s.metric("time").sp,
+                    )
+                    val speed = s.number("speed", 10)
+                    Text(
+                        when (speed) {
+                            10 -> "1×"
+                            15 -> "1.5×"
+                            else -> "2×"
+                        },
+                        Modifier.clip(CircleShape)
+                            .background(color.copy(alpha = .12f))
+                            .clickable {
+                                s["speed"] =
+                                    when (speed) {
+                                        10 -> "15"
+                                        15 -> "20"
+                                        else -> "10"
+                                    }
+                                p.speed()
+                            }
+                            .padding(9.dp, 4.dp),
+                        fontSize = s.metric("bytes").sp,
                     )
                 }
             }
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    duration(if (active) p.seconds else wave?.seconds ?: 0),
-                    fontSize = s.metric("time").sp,
-                )
-                val speed = s.number("speed", 10)
-                Text(
-                    when (speed) {
-                        10 -> "1×"
-                        15 -> "1.5×"
-                        else -> "2×"
-                    },
-                    Modifier.clip(CircleShape)
-                        .background(color.copy(alpha = .12f))
-                        .clickable {
-                            s["speed"] =
-                                when (speed) {
-                                    10 -> "15"
-                                    15 -> "20"
-                                    else -> "10"
-                                }
-                            p.speed()
-                        }
-                        .padding(9.dp, 4.dp),
-                    fontSize = s.metric("bytes").sp,
-                )
-            }
+            if (!local) Tool(Icons.Default.FileDownload, "Save", color, save)
         }
-        if (!local) Tool(Icons.Default.FileDownload, "Save", color, save)
     }
+    if (local) content()
+    else
+        Surface(
+            Modifier.padding(vertical = 3.dp),
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.tertiaryContainer,
+            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        ) {
+            content()
+        }
 }

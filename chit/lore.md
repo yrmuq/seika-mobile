@@ -22,6 +22,7 @@
 - Keep multi-selected chats across category switches, suppress alerts and incoming calls for muted chats, count manual unread in section headers and unread totals, and show a dot when no new messages exist.
 - Pulse empty required bot creation fields in red instead of showing an error message.
 - Keep `SearchPill` height equal to `tabs_height`. Place `SearchPill` at the top of all three `+` directory tabs (`Direct Chat`, `Group`, `Bot` in a sliding pill), open dedicated full-screen Group/Bot creators from the buttons below it, default groups and bots to private, and have composer `+` offer Group/Bot/File (hiding unavailable items and opening the file picker directly when none exist) to stage share cards in drafts.
+- Keep theme color labels aligned with desktop (`Accent`, `Messages`, `Replies`, `Attachments`) and apply `Attachments` (`tertiaryContainer`) to rounded embedded message widgets (files, voice notes, share cards, quotes, code, links and bot buttons).
 
 ## External Compatibility Constraints
 

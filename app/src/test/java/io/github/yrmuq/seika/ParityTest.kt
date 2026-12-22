@@ -45,6 +45,17 @@ class ParityTest {
     }
 
     @Test
+    fun smoothScrollToBottomNeverStallsBeforeItemZeroAndEasesToExactBottom() {
+        assertEquals(0f, scrollToBottomStep(0, 0, 80f, 1000f, 0.016f))
+        val farStep = scrollToBottomStep(6, 0, 40f, 1000f, 0.016f)
+        assertTrue(farStep >= 1000f * 2.4f * 0.016f - 0.1f)
+        assertTrue(farStep <= 1000f * 5.5f * 0.016f + 0.1f)
+        val nearStep = scrollToBottomStep(0, 120, 80f, 1000f, 0.016f)
+        assertTrue(nearStep > 2f && nearStep < 120f)
+        assertEquals(1f, scrollToBottomStep(0, 1, 80f, 1000f, 0.016f))
+    }
+
+    @Test
     fun edgeResistance() {
         assertEquals(0f, elasticDistance(0f, 140f))
         val first = elasticDistance(50f, 140f)
