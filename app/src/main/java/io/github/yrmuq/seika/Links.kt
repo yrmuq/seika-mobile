@@ -88,12 +88,17 @@ private fun Banner(
     font: TextUnit,
     height: Int = 0,
     iconSize: Int = 12,
+    fullWidth: Boolean = false,
 ) {
     val open = LocalUriHandler.current
     val bg = MaterialTheme.colorScheme.tertiaryContainer
     val fg = MaterialTheme.colorScheme.onTertiaryContainer
     Row(
-        (if (compact) Modifier.fillMaxSize() else Modifier.heightIn(min = height.dp))
+        (if (compact) Modifier.fillMaxSize()
+            else
+                Modifier.heightIn(min = height.dp).let {
+                    if (fullWidth) it.fillMaxWidth() else it
+                })
             .clip(RoundedCornerShape(8.dp))
             .background(bg)
             .clickable { runCatching { open.openUri(url) } }
@@ -102,7 +107,11 @@ private fun Banner(
                 vertical = if (compact) 0.dp else 5.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 7.dp),
+        horizontalArrangement =
+            Arrangement.spacedBy(
+                if (compact) 3.dp else 7.dp,
+                if (fullWidth) Alignment.CenterHorizontally else Alignment.Start,
+            ),
     ) {
         val icon = Modifier.size(iconSize.dp)
         if (media?.icon != null) AsyncImage(media.icon, null, icon)
@@ -310,15 +319,19 @@ fun Formatted(h: Hub, raw: String) {
     val card = only?.let { loaded(it, allow, true) }
     val font = h.config.metric("message")
     if (lone && only != null) {
-        CardImage(card, only)
-        Banner(
-            only,
-            card,
-            false,
-            h.config.metric("link").sp,
-            h.config.metric("link_height"),
-            h.config.metric("site_icon"),
-        )
+        val hasPreview = card?.image != null
+        Column(Modifier.width(IntrinsicSize.Max)) {
+            CardImage(card, only)
+            Banner(
+                only,
+                card,
+                false,
+                h.config.metric("link").sp,
+                h.config.metric("link_height"),
+                h.config.metric("site_icon"),
+                fullWidth = hasPreview,
+            )
+        }
     } else {
         val measurer = rememberTextMeasurer()
         val density = androidx.compose.ui.platform.LocalDensity.current
