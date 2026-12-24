@@ -284,7 +284,7 @@ class Hub(val app: Application) {
             withContext(Dispatchers.IO) {
                 for (file in Obj(value).items("attachments")) {
                     val path = file.str("local")
-                    if (path.isNotBlank() && File(path).canonicalFile.startsWith(staging(a)))
+                    if (path.isNotBlank() && isInsideStaging(File(path), staging(a)))
                         File(path).delete()
                 }
             }
@@ -303,8 +303,11 @@ class Hub(val app: Application) {
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     val failure = permanentFailure(e) ?: throw e
-                    db.put(row.copy(value = draft.put("failure", failure).toString()))
-                    error = "[SEIKA-MOB-1004] " + t("Message pending")
+                    val detail =
+                        if (e is retrofit2.HttpException) serverErrorCode(e) ?: failure
+                        else failure
+                    db.put(row.copy(value = draft.put("failure", detail).toString()))
+                    error = "[SEIKA-MOB-1004] " + t("Message pending") + " ($detail)"
                 }
             }
         }
@@ -315,7 +318,7 @@ class Hub(val app: Application) {
         val ids = files.map { f ->
             f.id.ifBlank {
                 val file = File(f.getString("local"))
-                require(file.canonicalFile.startsWith(staging(a)))
+                require(isInsideStaging(file, staging(a)))
                 val id = a.upload(chat, file).getString("id")
                 f.put("id", id)
                 db.put(row.copy(value = draft.toString()))
@@ -479,6 +482,16 @@ class Hub(val app: Application) {
     }
 }
 
+internal fun isInsideStaging(file: File, dir: File): Boolean =
+    file.canonicalFile.toPath().startsWith(dir.canonicalFile.toPath())
+
+private fun serverErrorCode(e: retrofit2.HttpException): String? =
+    runCatching {
+        val raw = e.response()?.errorBody()?.string().orEmpty()
+        Obj(raw).optString("code").takeIf { it.matches(Regex("SEIKA-SRV-\\d+")) }
+    }
+        .getOrNull()
+
 fun permanentFailure(e: Exception): String? =
     when (e) {
         is java.io.FileNotFoundException -> "file"
@@ -504,11 +517,12 @@ class Outbox(context: Context, params: WorkerParameters) : CoroutineWorker(conte
         } catch (e: retrofit2.HttpException) {
             if (e.code() >= 500 || e.code() in listOf(408, 429)) Result.retry()
             else {
-                hub.error = "[SEIKA-MOB-1004] " + t("Message pending")
+                val detail = serverErrorCode(e) ?: e.code().toString()
+                hub.error = "[SEIKA-MOB-1004] " + t("Message pending") + " ($detail)"
                 Result.failure()
             }
         } catch (e: Exception) {
-            hub.error = "[SEIKA-MOB-1004] " + t("Message pending")
+            hub.error = "[SEIKA-MOB-1004] " + t("Message pending") + " (${e.javaClass.simpleName})"
             Result.failure()
         }
     }

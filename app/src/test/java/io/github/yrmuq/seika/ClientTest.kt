@@ -20,6 +20,23 @@ class ClientTest {
     }
 
     @Test
+    fun stagingCheckResolvesSymlinks() {
+        val root = java.nio.file.Files.createTempDirectory("seika-stage-test")
+        try {
+            val real = java.nio.file.Files.createDirectories(root.resolve("real"))
+            val link = root.resolve("link")
+            java.nio.file.Files.createSymbolicLink(link, real)
+            val nested = java.nio.file.Files.createDirectories(real.resolve("sub"))
+            val inside = java.nio.file.Files.createFile(nested.resolve("note.txt")).toFile()
+            val outside = java.nio.file.Files.createFile(root.resolve("other.txt")).toFile()
+            assertTrue(isInsideStaging(inside, link.toFile()))
+            assertFalse(isInsideStaging(outside, link.toFile()))
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun backgroundSubscription() {
         for (active in listOf(false, true)) for (pip in listOf(false, true)) {
             assertFalse(receiveVideo(active, pip, true))

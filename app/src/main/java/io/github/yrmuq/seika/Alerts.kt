@@ -191,7 +191,8 @@ class Alerts(val h: Hub) {
                         val body =
                             if (level == 0)
                                 pushBody.ifBlank {
-                                    m.str("body").ifBlank { msgTitle.ifBlank { t("Attachment") } }
+                                    plainPreview(m.str("body"), t("Spoiler"), t("Hidden"))
+                                        .ifBlank { msgTitle.ifBlank { t("Attachment") } }
                                 }
                             else t("New message")
                         val builder =

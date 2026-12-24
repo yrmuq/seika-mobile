@@ -14,6 +14,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
@@ -42,7 +43,32 @@ private sealed class RichSegment {
     data class Plain(val text: String) : RichSegment()
 
     data class Spoiler(val title: String, val body: String) : RichSegment()
+
+    data class CopyBox(val body: String, val hidden: Boolean) : RichSegment()
+
+    data class Code(val body: String) : RichSegment()
 }
+
+private fun findBoxClose(src: String, from: Int): Triple<Int, Int, Boolean>? {
+    var i = from
+    while (i < src.length) {
+        if (src[i] == '[') {
+            if (src.startsWith("[/box]", i, ignoreCase = true)) {
+                return Triple(i, i + "[/box]".length, false)
+            }
+            if (src.startsWith("[/hide]", i, ignoreCase = true)) {
+                return Triple(i, i + "[/hide]".length, true)
+            }
+        }
+        i++
+    }
+    return null
+}
+
+internal fun maskBoxText(src: String): String =
+    src.split('\n').joinToString("\n") { line ->
+        if (line.isEmpty()) "" else "•".repeat(line.length.coerceIn(8, 16))
+    }
 
 private fun matchSpoilerOpen(src: String, start: Int): Pair<String, Int>? {
     if (start + 9 > src.length || !src.substring(start, start + 8).equals("[spoiler", true)) {
@@ -82,7 +108,7 @@ private fun findSpoilerClose(src: String, from: Int): Int {
     return -1
 }
 
-private fun splitSpoilers(raw: String): List<RichSegment>? {
+private fun splitRich(raw: String, allowSpoilers: Boolean = true): List<RichSegment>? {
     val out = mutableListOf<RichSegment>()
     var last = 0
     var i = 0
@@ -90,6 +116,18 @@ private fun splitSpoilers(raw: String): List<RichSegment>? {
     var inInline = false
     while (i < raw.length) {
         if (!inInline && raw.startsWith("```", i)) {
+            if (!inFence) {
+                val closeAt = raw.indexOf("```", i + 3)
+                if (closeAt >= 0) {
+                    if (i > last) out.add(RichSegment.Plain(raw.substring(last, i)))
+                    val nl = raw.indexOf('\n', i + 3)
+                    val bodyStart = if (nl in (i + 3) until closeAt) nl + 1 else i + 3
+                    out.add(RichSegment.Code(raw.substring(bodyStart, closeAt).trim('\r', '\n')))
+                    i = closeAt + 3
+                    last = i
+                    continue
+                }
+            }
             inFence = !inFence
             i += 3
             continue
@@ -100,38 +138,60 @@ private fun splitSpoilers(raw: String): List<RichSegment>? {
             continue
         }
         if (!inFence && !inInline && raw[i] == '[') {
-            val open = matchSpoilerOpen(raw, i)
-            if (open != null) {
-                val closeAt = findSpoilerClose(raw, open.second)
-                if (closeAt >= 0) {
-                    if (i > last) {
-                        val chunk = raw.substring(last, i).trim()
-                        if (chunk.isNotEmpty()) out.add(RichSegment.Plain(chunk))
-                    }
-                    out.add(RichSegment.Spoiler(open.first, raw.substring(open.second, closeAt).trim()))
-                    i = closeAt + "[/spoiler]".length
+            if (raw.startsWith("[box]", i, ignoreCase = true)) {
+                val close = findBoxClose(raw, i + "[box]".length)
+                if (close != null) {
+                    if (i > last) out.add(RichSegment.Plain(raw.substring(last, i)))
+                    out.add(
+                        RichSegment.CopyBox(
+                            raw.substring(i + "[box]".length, close.first).trim('\r', '\n'),
+                            close.third,
+                        )
+                    )
+                    i = close.second
                     last = i
                     continue
+                }
+            }
+            if (allowSpoilers) {
+                val open = matchSpoilerOpen(raw, i)
+                if (open != null) {
+                    val closeAt = findSpoilerClose(raw, open.second)
+                    if (closeAt >= 0) {
+                        if (i > last) out.add(RichSegment.Plain(raw.substring(last, i)))
+                        out.add(
+                            RichSegment.Spoiler(
+                                open.first,
+                                raw.substring(open.second, closeAt).trim(),
+                            )
+                        )
+                        i = closeAt + "[/spoiler]".length
+                        last = i
+                        continue
+                    }
                 }
             }
         }
         i++
     }
     if (out.isEmpty()) return null
-    if (last < raw.length) {
-        val tail = raw.substring(last).trim()
-        if (tail.isNotEmpty()) out.add(RichSegment.Plain(tail))
-    }
+    if (last < raw.length) out.add(RichSegment.Plain(raw.substring(last)))
     return out
 }
 
-fun plainPreview(raw: String, spoilerLabel: String = t("Spoiler")): String {
+fun plainPreview(
+    raw: String,
+    spoilerLabel: String = t("Spoiler"),
+    hiddenLabel: String = t("Hidden"),
+): String {
     if (raw.isEmpty()) return ""
-    val segments = splitSpoilers(raw) ?: listOf(RichSegment.Plain(raw))
+    val segments = splitRich(raw) ?: listOf(RichSegment.Plain(raw))
     val out = StringBuilder()
     for (part in segments) {
         when (part) {
             is RichSegment.Spoiler -> out.append(part.title.ifBlank { spoilerLabel })
+            is RichSegment.CopyBox -> out.append(if (part.hidden) hiddenLabel else part.body)
+            is RichSegment.Code -> out.append(part.body)
             is RichSegment.Plain -> {
                 val chunk = part.text
                 if (chunk.isBlank()) {
@@ -309,17 +369,44 @@ private fun loaded(
 }
 
 @Composable
-fun Formatted(h: Hub, raw: String) {
-    val parts = remember(raw) { splitSpoilers(raw) }
+private fun CopyIconButton(text: String, modifier: Modifier = Modifier) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(text) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
+    }
+    IconButton({
+        clipboard.setText(AnnotatedString(text))
+        copied = true
+    }, modifier.size(30.dp)) {
+        Icon(
+            if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+            t("Copy"),
+            Modifier.size(16.dp),
+            tint = if (copied) Green else LocalContentColor.current,
+        )
+    }
+}
+
+@Composable
+fun Formatted(h: Hub, raw: String, allowSpoilers: Boolean = true) {
+    val parts = remember(raw, allowSpoilers) { splitRich(raw, allowSpoilers) }
     if (parts == null) {
         FormattedBlock(h, raw)
         return
     }
     val font = h.config.metric("message")
+    val code = h.config.metric("code").sp
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for ((idx, part) in parts.withIndex()) {
             when (part) {
-                is RichSegment.Plain -> FormattedBlock(h, part.text)
+                is RichSegment.Plain -> {
+                    val chunk = part.text.trim()
+                    if (chunk.isNotEmpty()) FormattedBlock(h, chunk)
+                }
                 is RichSegment.Spoiler -> {
                     var expanded by remember(raw, idx) { mutableStateOf(false) }
                     val label = part.title.ifBlank { t("Spoiler") }
@@ -341,8 +428,69 @@ fun Formatted(h: Hub, raw: String) {
                                 fontSize = font.sp,
                             )
                             if (expanded && part.body.isNotEmpty()) {
-                                FormattedBlock(h, part.body)
+                                Formatted(h, part.body, allowSpoilers = false)
                             }
+                        }
+                    }
+                }
+                is RichSegment.CopyBox -> {
+                    var revealed by remember(raw, idx) { mutableStateOf(!part.hidden) }
+                    val shown = if (revealed) part.body else maskBoxText(part.body)
+                    Surface(
+                        Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Text(
+                                shown,
+                                Modifier.weight(1f).padding(vertical = 4.dp),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = code,
+                            )
+                            if (part.hidden) {
+                                IconButton({ revealed = !revealed }, Modifier.size(30.dp)) {
+                                    Icon(
+                                        if (revealed) Icons.Default.VisibilityOff
+                                        else Icons.Default.Visibility,
+                                        t("Hidden"),
+                                        Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                            CopyIconButton(part.body)
+                        }
+                    }
+                }
+                is RichSegment.Code -> {
+                    Surface(
+                        Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    ) {
+                        Box(Modifier.fillMaxWidth()) {
+                            Text(
+                                part.body,
+                                Modifier.fillMaxWidth()
+                                    .padding(
+                                        start = 10.dp,
+                                        end = 36.dp,
+                                        top = 8.dp,
+                                        bottom = 8.dp,
+                                    ),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = code,
+                            )
+                            CopyIconButton(
+                                part.body,
+                                Modifier.align(Alignment.TopEnd).padding(2.dp),
+                            )
                         }
                     }
                 }

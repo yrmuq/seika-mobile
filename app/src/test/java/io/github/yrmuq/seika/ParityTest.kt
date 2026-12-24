@@ -227,4 +227,21 @@ class ParityTest {
         assertEquals(44, defaults["tabs_height"])
         assertEquals(64, defaults["chat_header_height"])
     }
+
+    @Test
+    fun boxHideAndCodePreviews() {
+        assertEquals(
+            "192.168.1.10\nСкрыто",
+            plainPreview("[box]192.168.1.10[/box]\n[box]sk-secret[/hide]", "Спойлер", "Скрыто"),
+        )
+        assertEquals(
+            "a\n  b",
+            plainPreview("[box]\na\n  b\n[/box]", "Спойлер", "Скрыто"),
+        )
+        assertEquals(
+            "fn main() {}",
+            plainPreview("```rust\nfn main() {}\n```", "Спойлер", "Скрыто"),
+        )
+        assertEquals("••••••••\n\n••••••••", maskBoxText("a\n\nb"))
+    }
 }

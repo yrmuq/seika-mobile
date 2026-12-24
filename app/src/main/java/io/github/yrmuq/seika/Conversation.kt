@@ -325,8 +325,14 @@ fun Conversation(h: Hub, a: Account, id: String) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
+                    val failureLabel =
+                        body
+                            .str("failure")
+                            .takeIf { failed && it.isNotBlank() }
+                            ?.let { " ($it)" }
+                            .orEmpty()
                     Text(
-                        t("Message pending") + " · " + pending.size,
+                        t("Message pending") + " · " + pending.size + failureLabel,
                         color = if (failed) Red else LocalContentColor.current,
                         fontSize = s.metric("time").sp,
                     )
