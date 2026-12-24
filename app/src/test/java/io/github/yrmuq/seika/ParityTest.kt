@@ -235,13 +235,13 @@ class ParityTest {
             plainPreview("[box]192.168.1.10[/box]\n[box]sk-secret[/hide]", "Спойлер", "Скрыто"),
         )
         assertEquals(
-            "a\n  b",
+            "a   b",
             plainPreview("[box]\na\n  b\n[/box]", "Спойлер", "Скрыто"),
         )
         assertEquals(
             "fn main() {}",
             plainPreview("```rust\nfn main() {}\n```", "Спойлер", "Скрыто"),
         )
-        assertEquals("••••••••\n\n••••••••", maskBoxText("a\n\nb"))
+        assertEquals("••••••••", maskBoxText("a\n\nb"))
     }
 }

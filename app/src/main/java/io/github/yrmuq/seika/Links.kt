@@ -5,12 +5,18 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.text.*
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
@@ -65,10 +71,13 @@ private fun findBoxClose(src: String, from: Int): Triple<Int, Int, Boolean>? {
     return null
 }
 
-internal fun maskBoxText(src: String): String =
-    src.split('\n').joinToString("\n") { line ->
-        if (line.isEmpty()) "" else "•".repeat(line.length.coerceIn(8, 16))
-    }
+internal fun flattenBoxText(src: String): String =
+    src.trim('\r', '\n').replace("\r\n", " ").replace('\r', ' ').replace('\n', ' ')
+
+internal fun maskBoxText(src: String): String {
+    val flat = flattenBoxText(src)
+    return if (flat.isEmpty()) "" else "•".repeat(flat.length.coerceIn(8, 16))
+}
 
 private fun matchSpoilerOpen(src: String, start: Int): Pair<String, Int>? {
     if (start + 9 > src.length || !src.substring(start, start + 8).equals("[spoiler", true)) {
@@ -144,7 +153,7 @@ private fun splitRich(raw: String, allowSpoilers: Boolean = true): List<RichSegm
                     if (i > last) out.add(RichSegment.Plain(raw.substring(last, i)))
                     out.add(
                         RichSegment.CopyBox(
-                            raw.substring(i + "[box]".length, close.first).trim('\r', '\n'),
+                            flattenBoxText(raw.substring(i + "[box]".length, close.first)),
                             close.third,
                         )
                     )
@@ -435,24 +444,97 @@ fun Formatted(h: Hub, raw: String, allowSpoilers: Boolean = true) {
                 }
                 is RichSegment.CopyBox -> {
                     var revealed by remember(raw, idx) { mutableStateOf(!part.hidden) }
+                    val scrollState = rememberScrollState()
+                    LaunchedEffect(revealed) {
+                        if (!revealed) scrollState.scrollTo(0)
+                    }
+                    val attachBg = MaterialTheme.colorScheme.tertiaryContainer
                     val shown = if (revealed) part.body else maskBoxText(part.body)
+                    val boxTextStyle =
+                        LocalTextStyle.current.copy(
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        )
                     Surface(
                         Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        color = attachBg,
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     ) {
                         Row(
                             Modifier.fillMaxWidth()
                                 .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.Top,
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            Text(
-                                shown,
-                                Modifier.weight(1f).padding(vertical = 4.dp),
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = code,
-                            )
+                            Box(
+                                Modifier.weight(1f)
+                                    .defaultMinSize(minHeight = 30.dp)
+                                    .clipToBounds()
+                                    .drawWithContent {
+                                        drawContent()
+                                        if (
+                                            revealed &&
+                                                scrollState.maxValue > 0 &&
+                                                scrollState.value < scrollState.maxValue
+                                        ) {
+                                            val fadeW = 24.dp.toPx().coerceAtMost(size.width)
+                                            drawRect(
+                                                brush =
+                                                    Brush.horizontalGradient(
+                                                        listOf(Color.Transparent, attachBg),
+                                                        startX = size.width - fadeW,
+                                                        endX = size.width,
+                                                    ),
+                                                topLeft = Offset(size.width - fadeW, 0f),
+                                                size = Size(fadeW, size.height),
+                                            )
+                                        }
+                                        if (revealed && scrollState.value > 0) {
+                                            val fadeW = 14.dp.toPx().coerceAtMost(size.width)
+                                            drawRect(
+                                                brush =
+                                                    Brush.horizontalGradient(
+                                                        listOf(attachBg, Color.Transparent),
+                                                        startX = 0f,
+                                                        endX = fadeW,
+                                                    ),
+                                                topLeft = Offset.Zero,
+                                                size = Size(fadeW, size.height),
+                                            )
+                                        }
+                                    },
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (revealed) {
+                                    Box(
+                                        Modifier.fillMaxWidth()
+                                            .horizontalScroll(scrollState)
+                                            .padding(vertical = 2.dp),
+                                        contentAlignment = Alignment.CenterStart,
+                                    ) {
+                                        SelectionContainer {
+                                            Text(
+                                                shown,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = code,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                style = boxTextStyle,
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        shown,
+                                        Modifier.padding(vertical = 2.dp),
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = code,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        style = boxTextStyle,
+                                    )
+                                }
+                            }
                             if (part.hidden) {
                                 IconButton({ revealed = !revealed }, Modifier.size(30.dp)) {
                                     Icon(
