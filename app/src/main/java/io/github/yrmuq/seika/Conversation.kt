@@ -19,6 +19,7 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -580,6 +581,34 @@ fun Conversation(h: Hub, a: Account, id: String) {
 }
 
 @Composable
+private fun LinkArrowIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(10.dp)) {
+        val stroke = 1.8.dp.toPx()
+        drawLine(
+            color = color,
+            start = Offset(size.width * 0.2f, size.height * 0.8f),
+            end = Offset(size.width * 0.8f, size.height * 0.2f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = color,
+            start = Offset(size.width * 0.32f, size.height * 0.2f),
+            end = Offset(size.width * 0.8f, size.height * 0.2f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = color,
+            start = Offset(size.width * 0.8f, size.height * 0.2f),
+            end = Offset(size.width * 0.8f, size.height * 0.68f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+@Composable
 private fun LinkButton(
     sign: String,
     url: String,
@@ -593,15 +622,22 @@ private fun LinkButton(
         onClick = { runCatching { openUrl.openUri(url) } },
         modifier = modifier,
         shape = shape,
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(0.dp),
         colors = colors,
     ) {
-        Text(
-            "$sign ↗",
-            fontSize = fontSize,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Box(Modifier.fillMaxWidth().defaultMinSize(minHeight = 40.dp)) {
+            Text(
+                sign,
+                Modifier.align(Alignment.Center).padding(horizontal = 12.dp, vertical = 8.dp),
+                fontSize = fontSize,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            LinkArrowIcon(
+                LocalContentColor.current,
+                Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 5.dp),
+            )
+        }
     }
 }
 
@@ -737,12 +773,20 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                 if (text.isNotBlank()) Formatted(h, text)
                 val imageFile = m.str("image_file")
                 val imageUrl = m.str("image_url")
+                val hasAboveImage =
+                    (group && !mine) ||
+                        m.optJSONObject("quote") != null ||
+                        m.str("title").isNotBlank() ||
+                        text.isNotBlank()
                 if (imageFile.isNotBlank()) {
                     val poster by
                         produceState<File?>(null, a, imageFile) {
                             value = runCatching { a.file(h.app, imageFile) }.getOrNull()
                         }
-                    poster?.let { Picture(it) }
+                    poster?.let {
+                        if (hasAboveImage) Spacer(Modifier.height(10.dp))
+                        Picture(it)
+                    }
                 } else if (imageUrl.isNotBlank() && web(imageUrl)) {
                     var consent by remember(m.id, imageUrl) { mutableStateOf(false) }
                     val allow = h.config.flag("external", true) || consent
@@ -753,8 +797,12 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                                     runCatching { linkMedia(imageUrl, true, true)?.image }
                                         .getOrNull()
                             }
-                        poster?.let { Picture(it) }
+                        poster?.let {
+                            if (hasAboveImage) Spacer(Modifier.height(10.dp))
+                            Picture(it)
+                        }
                     } else {
+                        if (hasAboveImage) Spacer(Modifier.height(10.dp))
                         TextButton({ consent = true }) { Text(t("Load image")) }
                     }
                 }
