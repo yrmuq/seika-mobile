@@ -32,6 +32,18 @@ class Alerts(val h: Hub) {
             NotificationChannel("messages", t("Messages"), NotificationManager.IMPORTANCE_DEFAULT)
         )
         nm.createNotificationChannel(
+            NotificationChannel("critical", t("Critical alerts"), NotificationManager.IMPORTANCE_HIGH)
+                .apply {
+                    setSound(
+                        Settings.System.DEFAULT_NOTIFICATION_URI,
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .build(),
+                    )
+                    enableVibration(true)
+                }
+        )
+        nm.createNotificationChannel(
             NotificationChannel("calls", t("Calls"), NotificationManager.IMPORTANCE_HIGH).apply {
                 setSound(
                     Settings.System.DEFAULT_RINGTONE_URI,
@@ -109,15 +121,26 @@ class Alerts(val h: Hub) {
         nm.cancel(a.key + id, 2)
     }
 
-    fun message(a: Account, id: String, item: String) {
-        if (!h.ready || a.removed || item.isEmpty()) return
-        waiting.remove(a.key + id)?.cancel()
-        waiting[a.key + id] =
+    fun message(
+        a: Account,
+        id: String,
+        item: String,
+        priority: String = "",
+        pushTitle: String = "",
+        pushBody: String = "",
+        collapseKey: String = "",
+    ) {
+        if (!h.ready || a.removed || item.isEmpty() || priority == "silent") return
+        val critical = priority == "critical"
+        val tag = if (collapseKey.isNotBlank()) a.key + ":" + collapseKey else a.key + id
+        waiting.remove(tag)?.cancel()
+        waiting[tag] =
             h.scope.launch {
-                delay(1400)
+                if (!critical) delay(1400)
                 runCatching {
                     val chat = Obj(a.request("chats/$id"))
-                    if (chat.muted() || chat.optInt("unread_count") == 0) return@launch
+                    if ((!critical && chat.muted()) || chat.optInt("unread_count") == 0)
+                        return@launch
                     val m =
                         a.list("chats/$id/messages?limit=20").find { it.id == item }
                             ?: return@launch
@@ -131,15 +154,21 @@ class Alerts(val h: Hub) {
                             !Instant.parse(read).isBefore(Instant.parse(m.str("created_at")))
                     )
                         return@launch
+                    channels()
                     val level = h.config.number(a.key + ".privacy", 0)
-                    val title = if (level < 2) m.str("sender_name").ifBlank { "Seika" } else "Seika"
+                    val sender = m.str("sender_name").ifBlank { "Seika" }
+                    val title = if (level < 2) pushTitle.ifBlank { sender } else "Seika"
+                    val cardTitle = m.optJSONObject("card")?.str("title").orEmpty()
                     val body =
-                        if (level == 0) m.str("content").ifBlank { t("Attachment") }
+                        if (level == 0)
+                            pushBody.ifBlank {
+                                m.str("content").ifBlank { cardTitle.ifBlank { t("Attachment") } }
+                            }
                         else t("New message")
                     nm.notify(
-                        a.key + id,
+                        tag,
                         2,
-                        Notification.Builder(app, "messages")
+                        Notification.Builder(app, if (critical) "critical" else "messages")
                             .setSmallIcon(R.drawable.status)
                             .setContentTitle(title)
                             .setContentText(body)
@@ -219,7 +248,15 @@ class Alerts(val h: Hub) {
             runCatching {
                 UUID.fromString(chat)
                 if (data.str("event") == "message.created") {
-                    message(a, chat, data.str("message_id"))
+                    message(
+                        a,
+                        chat,
+                        data.str("message_id"),
+                        priority = data.str("priority"),
+                        pushTitle = data.str("push_title"),
+                        pushBody = data.str("push_body"),
+                        collapseKey = data.str("collapse_key"),
+                    )
                     return@launch
                 }
                 UUID.fromString(id)

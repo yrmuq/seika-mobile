@@ -37,6 +37,36 @@ private val plain =
     Regex(
         """(?i)(?<![\w.@/])(?:https?://|www\.|(?:(?:m\.|music\.)?youtube\.com|youtu\.be)(?=/|\s|$))[^\s<>()"']*"""
     )
+private val detailsBlock =
+    Regex("""(?is)<details\b[^>]*>\s*<summary\b[^>]*>(.*?)</summary>(.*?)</details>""")
+
+private sealed class RichSegment {
+    data class Plain(val text: String) : RichSegment()
+
+    data class Collapsible(val summary: String, val body: String) : RichSegment()
+}
+
+private fun splitDetails(raw: String): List<RichSegment>? {
+    val matches = detailsBlock.findAll(raw).toList()
+    if (matches.isEmpty()) return null
+    val out = mutableListOf<RichSegment>()
+    var pos = 0
+    for (m in matches) {
+        if (m.range.first > pos) {
+            val chunk = raw.substring(pos, m.range.first).trim()
+            if (chunk.isNotEmpty()) out.add(RichSegment.Plain(chunk))
+        }
+        val summary = Jsoup.parse(m.groupValues[1]).text().trim().ifEmpty { "Details" }
+        val body = m.groupValues[2].trim()
+        out.add(RichSegment.Collapsible(summary, body))
+        pos = m.range.last + 1
+    }
+    if (pos < raw.length) {
+        val tail = raw.substring(pos).trim()
+        if (tail.isNotEmpty()) out.add(RichSegment.Plain(tail))
+    }
+    return out
+}
 
 fun youtube(host: String) =
     host.lowercase() in
@@ -160,6 +190,48 @@ private fun loaded(
 
 @Composable
 fun Formatted(h: Hub, raw: String) {
+    val parts = remember(raw) { splitDetails(raw) }
+    if (parts == null) {
+        FormattedBlock(h, raw)
+        return
+    }
+    val font = h.config.metric("message")
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for ((idx, part) in parts.withIndex()) {
+            when (part) {
+                is RichSegment.Plain -> FormattedBlock(h, part.text)
+                is RichSegment.Collapsible -> {
+                    var expanded by remember(raw, idx) { mutableStateOf(false) }
+                    Surface(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { expanded = !expanded },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    ) {
+                        Column(
+                            Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                (if (expanded) "▾ " else "▸ ") + part.summary,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = font.sp,
+                            )
+                            if (expanded && part.body.isNotEmpty()) {
+                                FormattedBlock(h, part.body)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FormattedBlock(h: Hub, raw: String) {
     val tone = LocalContentColor.current
     val attachBg = MaterialTheme.colorScheme.tertiaryContainer
     val attachFg = MaterialTheme.colorScheme.onTertiaryContainer

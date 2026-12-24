@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.input.*
@@ -576,6 +577,7 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
     var confirm by remember { mutableStateOf(false) }
     var select by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
+    val openUrl = LocalUriHandler.current
     val text =
         m.str("content")
             .takeUnless { raw ->
@@ -663,25 +665,149 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                     }
                 }
                 if (text.isNotBlank()) Formatted(h, text)
+                m.optJSONObject("card")?.let { card ->
+                    val bar =
+                        when (card.str("severity")) {
+                            "critical" -> MaterialTheme.colorScheme.error
+                            "warning" -> Color(0xFFD97706)
+                            "success" -> Color(0xFF22A854)
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+                    Surface(
+                        Modifier.fillMaxWidth().padding(top = 4.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    ) {
+                        Row(
+                            Modifier.height(IntrinsicSize.Min)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                Modifier.width(3.dp)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(bar)
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                card.str("title").takeIf { it.isNotBlank() }?.let { title ->
+                                    Text(
+                                        title,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = s.metric("message").sp,
+                                    )
+                                }
+                                for (f in card.items("fields")) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            f.str("label") + ":",
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = s.metric("preview").sp,
+                                            color = LocalContentColor.current.copy(alpha = 0.72f),
+                                        )
+                                        Text(
+                                            f.str("value"),
+                                            fontSize = s.metric("preview").sp,
+                                        )
+                                    }
+                                }
+                                card.str("footer").takeIf { it.isNotBlank() }?.let { footer ->
+                                    Text(
+                                        footer,
+                                        fontSize = s.metric("time").sp,
+                                        color = LocalContentColor.current.copy(alpha = 0.68f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 for (f in m.items("attachments")) Media(h, a, f, false)
                 for (card in m.items("shares")) ShareCard(h, a, m.id, card)
-                for (b in m.items("buttons")) {
-                    var ask by remember { mutableStateOf(false) }
-                    fun act() {
-                        h.task { a.post("messages/" + m.id + "/actions/" + Uri.encode(b.id)) }
-                    }
-                    OutlinedButton(
-                        { if (b.str("confirm").isNotBlank()) ask = true else act() },
-                        shape = RoundedCornerShape(10.dp),
-                        colors =
-                            ButtonDefaults.outlinedButtonColors(
-                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                            ),
+                val buttons = m.items("buttons")
+                if (buttons.isNotEmpty()) {
+                    val rows =
+                        if (buttons.any { it.has("row") }) {
+                            buttons.groupBy { it.optInt("row", 0) }.toSortedMap().values.toList()
+                        } else {
+                            listOf(buttons)
+                        }
+                    Column(
+                        Modifier.padding(top = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(b.str("label"), fontSize = s.metric("bot_button").sp)
+                        for (row in rows) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                for (b in row) {
+                                    val link = b.str("url").takeIf { it.isNotBlank() && web(it) }
+                                    val disabled = b.optBoolean("disabled")
+                                    var busy by remember(m.id, b.id) { mutableStateOf(false) }
+                                    var ask by remember(m.id, b.id) { mutableStateOf(false) }
+                                    val bg =
+                                        when (b.str("style")) {
+                                            "primary" -> MaterialTheme.colorScheme.primary
+                                            "danger" -> MaterialTheme.colorScheme.error
+                                            else -> MaterialTheme.colorScheme.tertiaryContainer
+                                        }
+                                    val fg =
+                                        when (b.str("style")) {
+                                            "primary" -> MaterialTheme.colorScheme.onPrimary
+                                            "danger" -> MaterialTheme.colorScheme.onError
+                                            else -> MaterialTheme.colorScheme.onTertiaryContainer
+                                        }
+                                    fun act() {
+                                        if (busy || disabled) return
+                                        busy = true
+                                        h.task {
+                                            try {
+                                                a.post(
+                                                    "messages/" +
+                                                        m.id +
+                                                        "/actions/" +
+                                                        Uri.encode(b.id)
+                                                )
+                                            } finally {
+                                                busy = false
+                                            }
+                                        }
+                                    }
+                                    Button(
+                                        onClick = {
+                                            if (link != null) {
+                                                runCatching { openUrl.openUri(link) }
+                                            } else if (b.str("confirm").isNotBlank()) {
+                                                ask = true
+                                            } else {
+                                                act()
+                                            }
+                                        },
+                                        enabled = !disabled && !busy,
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding =
+                                            PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        colors =
+                                            ButtonDefaults.buttonColors(
+                                                containerColor = bg,
+                                                contentColor = fg,
+                                            ),
+                                    ) {
+                                        val label =
+                                            when {
+                                                busy -> "…"
+                                                link != null -> b.str("label") + " ↗"
+                                                else -> b.str("label")
+                                            }
+                                        Text(label, fontSize = s.metric("bot_button").sp)
+                                    }
+                                    if (ask) Confirm(b.str("confirm"), { ask = false }) { act() }
+                                }
+                            }
+                        }
                     }
-                    if (ask) Confirm(b.str("confirm"), { ask = false }) { act() }
                 }
                 Spacer(Modifier.height(s.metric("message_footer_gap").dp))
                 Row(
