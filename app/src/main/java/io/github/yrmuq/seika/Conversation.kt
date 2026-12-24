@@ -666,13 +666,19 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                 }
                 if (text.isNotBlank()) Formatted(h, text)
                 m.optJSONObject("card")?.let { card ->
-                    val bar =
-                        when (card.str("severity")) {
-                            "critical" -> MaterialTheme.colorScheme.error
-                            "warning" -> Color(0xFFD97706)
-                            "success" -> Color(0xFF22A854)
-                            else -> MaterialTheme.colorScheme.primary
+                    val parsedColor =
+                        card.str("color").takeIf { it.isNotBlank() }?.let { hex ->
+                            runCatching { Color(android.graphics.Color.parseColor(hex)) }
+                                .getOrNull()
                         }
+                    val bar =
+                        parsedColor
+                            ?: when (card.str("severity")) {
+                                "critical" -> MaterialTheme.colorScheme.error
+                                "warning" -> Color(0xFFD97706)
+                                "success" -> Color(0xFF22A854)
+                                else -> MaterialTheme.colorScheme.primary
+                            }
                     Surface(
                         Modifier.fillMaxWidth().padding(top = 4.dp),
                         shape = RoundedCornerShape(12.dp),
@@ -691,12 +697,43 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                                     .background(bar)
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                card.str("subtitle")
+                                    .ifBlank { card.str("category") }
+                                    .takeIf { it.isNotBlank() }
+                                    ?.let { sub ->
+                                        Text(
+                                            sub,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = s.metric("time").sp,
+                                            color = LocalContentColor.current.copy(alpha = 0.72f),
+                                        )
+                                    }
                                 card.str("title").takeIf { it.isNotBlank() }?.let { title ->
                                     Text(
                                         title,
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = s.metric("message").sp,
                                     )
+                                }
+                                card.str("body").takeIf { it.isNotBlank() }?.let { cardBody ->
+                                    Formatted(h, cardBody)
+                                }
+                                val fid =
+                                    card.str("image_file_id").ifBlank { card.str("file_id") }
+                                val imgUrl = card.str("image_url")
+                                if (fid.isNotBlank()) {
+                                    val poster by
+                                        produceState<File?>(null, a, fid) {
+                                            value = runCatching { a.file(h.app, fid) }.getOrNull()
+                                        }
+                                    poster?.let { Picture(it) }
+                                } else if (imgUrl.isNotBlank() && web(imgUrl)) {
+                                    val poster by
+                                        produceState<ByteArray?>(null, a, imgUrl) {
+                                            value =
+                                                runCatching { a.proxiedImage(imgUrl) }.getOrNull()
+                                        }
+                                    poster?.let { Picture(it) }
                                 }
                                 for (f in card.items("fields")) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -733,6 +770,7 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                         } else {
                             listOf(buttons)
                         }
+                    val updatedAt = m.str("updated_at")
                     Column(
                         Modifier.padding(top = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -744,9 +782,22 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                             ) {
                                 for (b in row) {
                                     val link = b.str("url").takeIf { it.isNotBlank() && web(it) }
-                                    val disabled = b.optBoolean("disabled")
+                                    val state = b.str("state")
+                                    val isDone = state == "done"
+                                    val disabled =
+                                        b.optBoolean("disabled") || isDone || state == "disabled"
                                     var busy by remember(m.id, b.id) { mutableStateOf(false) }
+                                    var accepted by
+                                        remember(m.id, b.id, updatedAt) { mutableStateOf(false) }
                                     var ask by remember(m.id, b.id) { mutableStateOf(false) }
+                                    var inputOpen by remember(m.id, b.id) { mutableStateOf(false) }
+                                    var inputText by remember(m.id, b.id) { mutableStateOf("") }
+                                    if (accepted) {
+                                        LaunchedEffect(m.id, b.id, updatedAt) {
+                                            delay(30_000)
+                                            accepted = false
+                                        }
+                                    }
                                     val bg =
                                         when (b.str("style")) {
                                             "primary" -> MaterialTheme.colorScheme.primary
@@ -759,17 +810,27 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                                             "danger" -> MaterialTheme.colorScheme.onError
                                             else -> MaterialTheme.colorScheme.onTertiaryContainer
                                         }
-                                    fun act() {
-                                        if (busy || disabled) return
+                                    fun act(input: String? = null) {
+                                        if (busy || accepted || disabled) return
                                         busy = true
                                         h.task {
                                             try {
-                                                a.post(
-                                                    "messages/" +
-                                                        m.id +
-                                                        "/actions/" +
-                                                        Uri.encode(b.id)
-                                                )
+                                                val body =
+                                                    if (!input.isNullOrBlank())
+                                                        json("input" to input.trim())
+                                                    else Obj()
+                                                val res =
+                                                    a.post(
+                                                        "messages/" +
+                                                            m.id +
+                                                            "/actions/" +
+                                                            Uri.encode(b.id),
+                                                        body,
+                                                    )
+                                                res.str("ephemeral_notice")
+                                                    .takeIf { it.isNotBlank() }
+                                                    ?.let { h.error = it }
+                                                if (res.optBoolean("accepted")) accepted = true
                                             } finally {
                                                 busy = false
                                             }
@@ -779,13 +840,16 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                                         onClick = {
                                             if (link != null) {
                                                 runCatching { openUrl.openUri(link) }
+                                            } else if (b.str("input_prompt").isNotBlank()) {
+                                                inputText = ""
+                                                inputOpen = true
                                             } else if (b.str("confirm").isNotBlank()) {
                                                 ask = true
                                             } else {
                                                 act()
                                             }
                                         },
-                                        enabled = !disabled && !busy,
+                                        enabled = !disabled && !busy && !accepted,
                                         shape = RoundedCornerShape(10.dp),
                                         contentPadding =
                                             PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -797,13 +861,44 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                                     ) {
                                         val label =
                                             when {
-                                                busy -> "…"
+                                                busy || accepted -> "…"
+                                                isDone -> "✓ " + b.str("label")
                                                 link != null -> b.str("label") + " ↗"
                                                 else -> b.str("label")
                                             }
                                         Text(label, fontSize = s.metric("bot_button").sp)
                                     }
                                     if (ask) Confirm(b.str("confirm"), { ask = false }) { act() }
+                                    if (inputOpen) {
+                                        AlertDialog(
+                                            onDismissRequest = { inputOpen = false },
+                                            title = { Text(b.str("input_prompt")) },
+                                            text = {
+                                                OutlinedTextField(
+                                                    value = inputText,
+                                                    onValueChange = { inputText = it },
+                                                    placeholder =
+                                                        b.str("input_placeholder")
+                                                            .takeIf { it.isNotBlank() }
+                                                            ?.let { ph -> { Text(ph) } },
+                                                    maxLines = 4,
+                                                )
+                                            },
+                                            confirmButton = {
+                                                TextButton({
+                                                    inputOpen = false
+                                                    act(inputText)
+                                                }) {
+                                                    Text(t("Send"))
+                                                }
+                                            },
+                                            dismissButton = {
+                                                TextButton({ inputOpen = false }) {
+                                                    Text(t("Cancel"))
+                                                }
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }

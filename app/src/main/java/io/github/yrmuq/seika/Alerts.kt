@@ -128,6 +128,7 @@ class Alerts(val h: Hub) {
         priority: String = "",
         pushTitle: String = "",
         pushBody: String = "",
+        pushImageUrl: String = "",
         collapseKey: String = "",
     ) {
         if (!h.ready || a.removed || item.isEmpty() || priority == "silent") return
@@ -165,9 +166,7 @@ class Alerts(val h: Hub) {
                                 m.str("content").ifBlank { cardTitle.ifBlank { t("Attachment") } }
                             }
                         else t("New message")
-                    nm.notify(
-                        tag,
-                        2,
+                    val builder =
                         Notification.Builder(app, if (critical) "critical" else "messages")
                             .setSmallIcon(R.drawable.status)
                             .setContentTitle(title)
@@ -175,8 +174,19 @@ class Alerts(val h: Hub) {
                             .setAutoCancel(true)
                             .setContentIntent(intent(a, id))
                             .setVisibility(Notification.VISIBILITY_PRIVATE)
-                            .build(),
-                    )
+                    if (level == 0 && pushImageUrl.isNotBlank() && web(pushImageUrl)) {
+                        runCatching { a.proxiedImage(pushImageUrl) }
+                            .getOrNull()
+                            ?.let { bytes ->
+                                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                            }
+                            ?.let { bmp ->
+                                builder
+                                    .setLargeIcon(bmp)
+                                    .setStyle(Notification.BigPictureStyle().bigPicture(bmp))
+                            }
+                    }
+                    nm.notify(tag, 2, builder.build())
                 }
             }
     }
@@ -255,6 +265,7 @@ class Alerts(val h: Hub) {
                         priority = data.str("priority"),
                         pushTitle = data.str("push_title"),
                         pushBody = data.str("push_body"),
+                        pushImageUrl = data.str("push_image_url"),
                         collapseKey = data.str("collapse_key"),
                     )
                     return@launch

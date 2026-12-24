@@ -144,6 +144,7 @@ fun BotProfile(h: Hub, a: Account, bot: Obj) {
             "trigger_dm" to "Direct messages",
             "trigger_mentions" to "Mentions",
             "trigger_buttons" to "Buttons",
+            "allow_critical_push" to "Critical alerts",
         )) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(t(label), Modifier.weight(1f))
