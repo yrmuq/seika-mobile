@@ -54,9 +54,9 @@ class Draft(val h: Hub, val a: Account, val chat: String) {
 
     private fun data() =
         json(
-            "content" to text,
+            "body" to text,
             "edit" to edit,
-            "reply_to" to reply,
+            "reply" to reply,
             "attachments" to JSONArray(files),
             "shares" to JSONArray(shares),
         )
@@ -67,8 +67,8 @@ class Draft(val h: Hub, val a: Account, val chat: String) {
     }
 
     fun set(obj: Obj) {
-        text = obj.str("content")
-        reply = obj.str("reply_to")
+        text = obj.str("body").ifBlank { obj.str("content") }
+        reply = obj.str("reply").ifBlank { obj.str("reply_to") }
         edit = obj.str("edit")
         files = obj.items("attachments")
         shares = obj.items("shares")
@@ -166,7 +166,9 @@ fun Conversation(h: Hub, a: Account, id: String) {
         }
     val filtered =
         remember(messages, q) {
-            messages.asReversed().filter { it.str("content").contains(q, true) }
+            messages.asReversed().filter {
+                it.str("body").contains(q, true) || it.str("title").contains(q, true)
+            }
         }
     val pick =
         rememberLauncherForActivityResult(OpenMultipleDocuments()) { files ->
@@ -329,7 +331,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         fontSize = s.metric("time").sp,
                     )
                     Text(
-                        body.str("content").ifBlank {
+                        body.str("body").ifBlank { body.str("content") }.ifBlank {
                             body.items("attachments").firstOrNull()?.str("filename")
                                 ?: body.items("shares").firstOrNull()?.str("name").orEmpty()
                         },
@@ -350,7 +352,9 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         else
                             t("Reply") +
                                 " · " +
-                                messages.find { it.id == d.reply }?.str("content").orEmpty(),
+                                messages.find { it.id == d.reply }?.let {
+                                    it.str("title").ifBlank { it.str("body") }
+                                }.orEmpty(),
                         Modifier.weight(1f),
                         maxLines = 1,
                     )
@@ -579,7 +583,7 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
     val clipboard = LocalClipboardManager.current
     val openUrl = LocalUriHandler.current
     val text =
-        m.str("content")
+        m.str("body")
             .takeUnless { raw ->
                 m.items("attachments").singleOrNull()?.let {
                     "Uploaded " + it.str("filename") == raw
@@ -664,242 +668,62 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                         }
                     }
                 }
+                m.str("title").takeIf { it.isNotBlank() }?.let { title ->
+                    Text(
+                        title,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = s.metric("message").sp,
+                    )
+                }
                 if (text.isNotBlank()) Formatted(h, text)
-                m.optJSONObject("card")?.let { card ->
-                    val parsedColor =
-                        card.str("color").takeIf { it.isNotBlank() }?.let { hex ->
-                            runCatching { Color(android.graphics.Color.parseColor(hex)) }
-                                .getOrNull()
+                val imageFile = m.str("image_file")
+                val imageUrl = m.str("image_url")
+                if (imageFile.isNotBlank()) {
+                    val poster by
+                        produceState<File?>(null, a, imageFile) {
+                            value = runCatching { a.file(h.app, imageFile) }.getOrNull()
                         }
-                    val bar =
-                        parsedColor
-                            ?: when (card.str("severity")) {
-                                "critical" -> MaterialTheme.colorScheme.error
-                                "warning" -> Color(0xFFD97706)
-                                "success" -> Color(0xFF22A854)
-                                else -> MaterialTheme.colorScheme.primary
+                    poster?.let { Picture(it) }
+                } else if (imageUrl.isNotBlank() && web(imageUrl)) {
+                    var consent by remember(m.id, imageUrl) { mutableStateOf(false) }
+                    val allow = h.config.flag("external", true) || consent
+                    if (allow) {
+                        val poster by
+                            produceState<ByteArray?>(null, imageUrl) {
+                                value =
+                                    runCatching { linkMedia(imageUrl, true, true)?.image }
+                                        .getOrNull()
                             }
-                    Surface(
-                        Modifier.fillMaxWidth().padding(top = 4.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                    ) {
-                        Row(
-                            Modifier.height(IntrinsicSize.Min)
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Box(
-                                Modifier.width(3.dp)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(bar)
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                card.str("subtitle")
-                                    .ifBlank { card.str("category") }
-                                    .takeIf { it.isNotBlank() }
-                                    ?.let { sub ->
-                                        Text(
-                                            sub,
-                                            fontWeight = FontWeight.Medium,
-                                            fontSize = s.metric("time").sp,
-                                            color = LocalContentColor.current.copy(alpha = 0.72f),
-                                        )
-                                    }
-                                card.str("title").takeIf { it.isNotBlank() }?.let { title ->
-                                    Text(
-                                        title,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = s.metric("message").sp,
-                                    )
-                                }
-                                card.str("body").takeIf { it.isNotBlank() }?.let { cardBody ->
-                                    Formatted(h, cardBody)
-                                }
-                                val fid =
-                                    card.str("image_file_id").ifBlank { card.str("file_id") }
-                                val imgUrl = card.str("image_url")
-                                if (fid.isNotBlank()) {
-                                    val poster by
-                                        produceState<File?>(null, a, fid) {
-                                            value = runCatching { a.file(h.app, fid) }.getOrNull()
-                                        }
-                                    poster?.let { Picture(it) }
-                                } else if (imgUrl.isNotBlank() && web(imgUrl)) {
-                                    val poster by
-                                        produceState<ByteArray?>(null, a, imgUrl) {
-                                            value =
-                                                runCatching { a.proxiedImage(imgUrl) }.getOrNull()
-                                        }
-                                    poster?.let { Picture(it) }
-                                }
-                                for (f in card.items("fields")) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(
-                                            f.str("label") + ":",
-                                            fontWeight = FontWeight.Medium,
-                                            fontSize = s.metric("preview").sp,
-                                            color = LocalContentColor.current.copy(alpha = 0.72f),
-                                        )
-                                        Text(
-                                            f.str("value"),
-                                            fontSize = s.metric("preview").sp,
-                                        )
-                                    }
-                                }
-                                card.str("footer").takeIf { it.isNotBlank() }?.let { footer ->
-                                    Text(
-                                        footer,
-                                        fontSize = s.metric("time").sp,
-                                        color = LocalContentColor.current.copy(alpha = 0.68f),
-                                    )
-                                }
-                            }
-                        }
+                        poster?.let { Picture(it) }
+                    } else {
+                        TextButton({ consent = true }) { Text(t("Load image")) }
                     }
                 }
                 for (f in m.items("attachments")) Media(h, a, f, false)
                 for (card in m.items("shares")) ShareCard(h, a, m.id, card)
                 val buttons = m.items("buttons")
                 if (buttons.isNotEmpty()) {
-                    val rows =
-                        if (buttons.any { it.has("row") }) {
-                            buttons.groupBy { it.optInt("row", 0) }.toSortedMap().values.toList()
-                        } else {
-                            listOf(buttons)
-                        }
-                    val updatedAt = m.str("updated_at")
-                    Column(
+                    FlowRow(
                         Modifier.padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        for (row in rows) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                        for (b in buttons) {
+                            val link = b.str("url").takeIf { it.isNotBlank() && web(it) }
+                                ?: continue
+                            val sign = b.str("sign").takeIf { it.isNotBlank() } ?: continue
+                            Button(
+                                onClick = { runCatching { openUrl.openUri(link) } },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding =
+                                    PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                colors =
+                                    ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    ),
                             ) {
-                                for (b in row) {
-                                    val link = b.str("url").takeIf { it.isNotBlank() && web(it) }
-                                    val state = b.str("state")
-                                    val isDone = state == "done"
-                                    val disabled =
-                                        b.optBoolean("disabled") || isDone || state == "disabled"
-                                    var busy by remember(m.id, b.id) { mutableStateOf(false) }
-                                    var accepted by
-                                        remember(m.id, b.id, updatedAt) { mutableStateOf(false) }
-                                    var ask by remember(m.id, b.id) { mutableStateOf(false) }
-                                    var inputOpen by remember(m.id, b.id) { mutableStateOf(false) }
-                                    var inputText by remember(m.id, b.id) { mutableStateOf("") }
-                                    if (accepted) {
-                                        LaunchedEffect(m.id, b.id, updatedAt) {
-                                            delay(30_000)
-                                            accepted = false
-                                        }
-                                    }
-                                    val bg =
-                                        when (b.str("style")) {
-                                            "primary" -> MaterialTheme.colorScheme.primary
-                                            "danger" -> MaterialTheme.colorScheme.error
-                                            else -> MaterialTheme.colorScheme.tertiaryContainer
-                                        }
-                                    val fg =
-                                        when (b.str("style")) {
-                                            "primary" -> MaterialTheme.colorScheme.onPrimary
-                                            "danger" -> MaterialTheme.colorScheme.onError
-                                            else -> MaterialTheme.colorScheme.onTertiaryContainer
-                                        }
-                                    fun act(input: String? = null) {
-                                        if (busy || accepted || disabled) return
-                                        busy = true
-                                        h.task {
-                                            try {
-                                                val body =
-                                                    if (!input.isNullOrBlank())
-                                                        json("input" to input.trim())
-                                                    else Obj()
-                                                val res =
-                                                    a.post(
-                                                        "messages/" +
-                                                            m.id +
-                                                            "/actions/" +
-                                                            Uri.encode(b.id),
-                                                        body,
-                                                    )
-                                                res.str("ephemeral_notice")
-                                                    .takeIf { it.isNotBlank() }
-                                                    ?.let { h.error = it }
-                                                if (res.optBoolean("accepted")) accepted = true
-                                            } finally {
-                                                busy = false
-                                            }
-                                        }
-                                    }
-                                    Button(
-                                        onClick = {
-                                            if (link != null) {
-                                                runCatching { openUrl.openUri(link) }
-                                            } else if (b.str("input_prompt").isNotBlank()) {
-                                                inputText = ""
-                                                inputOpen = true
-                                            } else if (b.str("confirm").isNotBlank()) {
-                                                ask = true
-                                            } else {
-                                                act()
-                                            }
-                                        },
-                                        enabled = !disabled && !busy && !accepted,
-                                        shape = RoundedCornerShape(10.dp),
-                                        contentPadding =
-                                            PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        colors =
-                                            ButtonDefaults.buttonColors(
-                                                containerColor = bg,
-                                                contentColor = fg,
-                                            ),
-                                    ) {
-                                        val label =
-                                            when {
-                                                busy || accepted -> "…"
-                                                isDone -> "✓ " + b.str("label")
-                                                link != null -> b.str("label") + " ↗"
-                                                else -> b.str("label")
-                                            }
-                                        Text(label, fontSize = s.metric("bot_button").sp)
-                                    }
-                                    if (ask) Confirm(b.str("confirm"), { ask = false }) { act() }
-                                    if (inputOpen) {
-                                        AlertDialog(
-                                            onDismissRequest = { inputOpen = false },
-                                            title = { Text(b.str("input_prompt")) },
-                                            text = {
-                                                OutlinedTextField(
-                                                    value = inputText,
-                                                    onValueChange = { inputText = it },
-                                                    placeholder =
-                                                        b.str("input_placeholder")
-                                                            .takeIf { it.isNotBlank() }
-                                                            ?.let { ph -> { Text(ph) } },
-                                                    maxLines = 4,
-                                                )
-                                            },
-                                            confirmButton = {
-                                                TextButton({
-                                                    inputOpen = false
-                                                    act(inputText)
-                                                }) {
-                                                    Text(t("Send"))
-                                                }
-                                            },
-                                            dismissButton = {
-                                                TextButton({ inputOpen = false }) {
-                                                    Text(t("Cancel"))
-                                                }
-                                            },
-                                        )
-                                    }
-                                }
+                                Text("$sign ↗", fontSize = s.metric("bot_button").sp)
                             }
                         }
                     }

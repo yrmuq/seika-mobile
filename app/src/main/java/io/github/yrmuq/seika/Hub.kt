@@ -330,10 +330,14 @@ class Hub(val app: Application) {
             )
         val body =
             json(
-                "content" to draft.str("content"),
-                "attachment_ids" to JSONArray(ids),
+                "body" to draft.str("body").ifBlank { draft.str("content") },
+                "attachments" to JSONArray(ids),
                 "shares" to shares,
-                "reply_to" to draft.optString("reply_to").takeIf { it.isNotBlank() },
+                "reply" to
+                    draft
+                        .optString("reply")
+                        .ifBlank { draft.optString("reply_to") }
+                        .takeIf { it.isNotBlank() },
             )
         a.request(route, if (edit.isBlank()) "POST" else "PATCH", body)
         db.delete(a.key, row.slot)

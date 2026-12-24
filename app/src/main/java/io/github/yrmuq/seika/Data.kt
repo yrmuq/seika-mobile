@@ -294,13 +294,6 @@ class Account(val data: Obj, private val vault: Vault) {
             auth { api.read(path.removePrefix("/api/v1/")).use { it.bytes() } }
         }
 
-    suspend fun proxiedImage(url: String): ByteArray =
-        withContext(Dispatchers.IO) {
-            auth {
-                api.read("bots/image-proxy?url=" + android.net.Uri.encode(url)).use { it.bytes() }
-            }
-        }
-
     suspend fun upload(chat: String, file: File): Obj =
         withContext(Dispatchers.IO) {
             val multi =

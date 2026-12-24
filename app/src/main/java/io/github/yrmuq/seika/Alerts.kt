@@ -128,12 +128,12 @@ class Alerts(val h: Hub) {
         priority: String = "",
         pushTitle: String = "",
         pushBody: String = "",
-        pushImageUrl: String = "",
-        collapseKey: String = "",
+        imageUrl: String = "",
+        collapse: String = "",
     ) {
         if (!h.ready || a.removed || item.isEmpty() || priority == "silent") return
         val critical = priority == "critical"
-        val tag = if (collapseKey.isNotBlank()) a.key + ":" + collapseKey else a.key + id
+        val tag = if (collapse.isNotBlank()) a.key + ":" + collapse else a.key + id
         waiting.remove(tag)?.cancel()
         waiting[tag] =
             h.scope.launch {
@@ -158,12 +158,17 @@ class Alerts(val h: Hub) {
                     channels()
                     val level = h.config.number(a.key + ".privacy", 0)
                     val sender = m.str("sender_name").ifBlank { "Seika" }
-                    val title = if (level < 2) pushTitle.ifBlank { sender } else "Seika"
-                    val cardTitle = m.optJSONObject("card")?.str("title").orEmpty()
+                    val msgTitle = m.str("title")
+                    val title =
+                        if (level < 2)
+                            pushTitle.ifBlank {
+                                if (msgTitle.isNotBlank()) "$sender: $msgTitle" else sender
+                            }
+                        else "Seika"
                     val body =
                         if (level == 0)
                             pushBody.ifBlank {
-                                m.str("content").ifBlank { cardTitle.ifBlank { t("Attachment") } }
+                                m.str("body").ifBlank { msgTitle.ifBlank { t("Attachment") } }
                             }
                         else t("New message")
                     val builder =
@@ -174,8 +179,9 @@ class Alerts(val h: Hub) {
                             .setAutoCancel(true)
                             .setContentIntent(intent(a, id))
                             .setVisibility(Notification.VISIBILITY_PRIVATE)
-                    if (level == 0 && pushImageUrl.isNotBlank() && web(pushImageUrl)) {
-                        runCatching { a.proxiedImage(pushImageUrl) }
+                    val posterUrl = imageUrl.ifBlank { m.str("image_url") }
+                    if (level == 0 && posterUrl.isNotBlank() && web(posterUrl)) {
+                        runCatching { linkMedia(posterUrl, true, true)?.image }
                             .getOrNull()
                             ?.let { bytes ->
                                 android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
@@ -263,10 +269,10 @@ class Alerts(val h: Hub) {
                         chat,
                         data.str("message_id"),
                         priority = data.str("priority"),
-                        pushTitle = data.str("push_title"),
-                        pushBody = data.str("push_body"),
-                        pushImageUrl = data.str("push_image_url"),
-                        collapseKey = data.str("collapse_key"),
+                        pushTitle = data.str("title"),
+                        pushBody = data.str("body"),
+                        imageUrl = data.str("image_url"),
+                        collapse = data.str("collapse"),
                     )
                     return@launch
                 }

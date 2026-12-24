@@ -580,7 +580,6 @@ private fun CreateGroupPage(h: Hub, a: Account, back: () -> Unit, onCreated: (Ob
 private fun CreateBotPage(h: Hub, a: Account, back: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
-    var webhook by remember { mutableStateOf("") }
     var isPrivate by remember { mutableStateOf(true) }
     var avatar by remember { mutableStateOf<ByteArray?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
@@ -622,7 +621,6 @@ private fun CreateBotPage(h: Hub, a: Account, back: () -> Unit) {
         }
         BotField(name, "Name", attempt) { name = it }
         BotField(username, "Username", attempt) { username = it }
-        Form(webhook, "Webhook") { webhook = it }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(isPrivate, { isPrivate = it })
             Text(t("Private"))
@@ -640,7 +638,6 @@ private fun CreateBotPage(h: Hub, a: Account, back: () -> Unit) {
                             "name" to name.trim(),
                             "is_private" to isPrivate,
                         )
-                    if (webhook.isNotBlank()) body.put("outbound_webhook_url", webhook.trim())
                     val result = a.post("bots", body)
                     avatar?.let { runCatching { a.changeAvatar("bots/${result.id}", it) } }
                     token = result.str("api_token")

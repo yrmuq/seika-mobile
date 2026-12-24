@@ -134,17 +134,13 @@ fun BotProfile(h: Hub, a: Account, bot: Obj) {
             "name" to "Name",
             "username" to "Username",
             "description" to "Description",
-            "outbound_webhook_url" to "Webhook",
         )) {
         Form(edits[field] ?: data.str(field), label) { edits[field] = it }
     }
     for ((field, label) in
         mapOf(
             "is_private" to "Private",
-            "trigger_dm" to "Direct messages",
-            "trigger_mentions" to "Mentions",
-            "trigger_buttons" to "Buttons",
-            "allow_critical_push" to "Critical alerts",
+            "critical_push" to "Critical alerts",
         )) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(t(label), Modifier.weight(1f))

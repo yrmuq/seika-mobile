@@ -32,37 +32,94 @@ private val extensions =
         org.commonmark.ext.gfm.tables.TablesExtension.create(),
     )
 private val md = Parser.builder().extensions(extensions).build()
-private val html = HtmlRenderer.builder().extensions(extensions).build()
+private val html = HtmlRenderer.builder().extensions(extensions).escapeHtml(true).build()
 private val plain =
     Regex(
         """(?i)(?<![\w.@/])(?:https?://|www\.|(?:(?:m\.|music\.)?youtube\.com|youtu\.be)(?=/|\s|$))[^\s<>()"']*"""
     )
-private val detailsBlock =
-    Regex("""(?is)<details\b[^>]*>\s*<summary\b[^>]*>(.*?)</summary>(.*?)</details>""")
 
 private sealed class RichSegment {
     data class Plain(val text: String) : RichSegment()
 
-    data class Collapsible(val summary: String, val body: String) : RichSegment()
+    data class Spoiler(val title: String, val body: String) : RichSegment()
 }
 
-private fun splitDetails(raw: String): List<RichSegment>? {
-    val matches = detailsBlock.findAll(raw).toList()
-    if (matches.isEmpty()) return null
-    val out = mutableListOf<RichSegment>()
-    var pos = 0
-    for (m in matches) {
-        if (m.range.first > pos) {
-            val chunk = raw.substring(pos, m.range.first).trim()
-            if (chunk.isNotEmpty()) out.add(RichSegment.Plain(chunk))
-        }
-        val summary = Jsoup.parse(m.groupValues[1]).text().trim().ifEmpty { "Details" }
-        val body = m.groupValues[2].trim()
-        out.add(RichSegment.Collapsible(summary, body))
-        pos = m.range.last + 1
+private fun matchSpoilerOpen(src: String, start: Int): Pair<String, Int>? {
+    if (start + 9 > src.length || !src.substring(start, start + 8).equals("[spoiler", true)) {
+        return null
     }
-    if (pos < raw.length) {
-        val tail = raw.substring(pos).trim()
+    if (src[start + 8] == ']') return "" to (start + 9)
+    if (src.startsWith("=\"", start + 8)) {
+        val end = src.indexOf("\"]", start + 10)
+        if (end < 0) return null
+        val title = src.substring(start + 10, end)
+        if (title.contains('\n')) return null
+        return title.trim() to (end + 2)
+    }
+    return null
+}
+
+private fun findSpoilerClose(src: String, from: Int): Int {
+    var i = from
+    var inFence = false
+    var inInline = false
+    while (i < src.length) {
+        if (!inInline && src.startsWith("```", i)) {
+            inFence = !inFence
+            i += 3
+            continue
+        }
+        if (!inFence && src[i] == '`') {
+            inInline = !inInline
+            i++
+            continue
+        }
+        if (!inFence && !inInline && src.startsWith("[/spoiler]", i, ignoreCase = true)) {
+            return i
+        }
+        i++
+    }
+    return -1
+}
+
+private fun splitSpoilers(raw: String): List<RichSegment>? {
+    val out = mutableListOf<RichSegment>()
+    var last = 0
+    var i = 0
+    var inFence = false
+    var inInline = false
+    while (i < raw.length) {
+        if (!inInline && raw.startsWith("```", i)) {
+            inFence = !inFence
+            i += 3
+            continue
+        }
+        if (!inFence && raw[i] == '`') {
+            inInline = !inInline
+            i++
+            continue
+        }
+        if (!inFence && !inInline && raw[i] == '[') {
+            val open = matchSpoilerOpen(raw, i)
+            if (open != null) {
+                val closeAt = findSpoilerClose(raw, open.second)
+                if (closeAt >= 0) {
+                    if (i > last) {
+                        val chunk = raw.substring(last, i).trim()
+                        if (chunk.isNotEmpty()) out.add(RichSegment.Plain(chunk))
+                    }
+                    out.add(RichSegment.Spoiler(open.first, raw.substring(open.second, closeAt).trim()))
+                    i = closeAt + "[/spoiler]".length
+                    last = i
+                    continue
+                }
+            }
+        }
+        i++
+    }
+    if (out.isEmpty()) return null
+    if (last < raw.length) {
+        val tail = raw.substring(last).trim()
         if (tail.isNotEmpty()) out.add(RichSegment.Plain(tail))
     }
     return out
@@ -190,7 +247,7 @@ private fun loaded(
 
 @Composable
 fun Formatted(h: Hub, raw: String) {
-    val parts = remember(raw) { splitDetails(raw) }
+    val parts = remember(raw) { splitSpoilers(raw) }
     if (parts == null) {
         FormattedBlock(h, raw)
         return
@@ -200,8 +257,9 @@ fun Formatted(h: Hub, raw: String) {
         for ((idx, part) in parts.withIndex()) {
             when (part) {
                 is RichSegment.Plain -> FormattedBlock(h, part.text)
-                is RichSegment.Collapsible -> {
+                is RichSegment.Spoiler -> {
                     var expanded by remember(raw, idx) { mutableStateOf(false) }
+                    val label = part.title.ifBlank { t("Spoiler") }
                     Surface(
                         Modifier.fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
@@ -215,7 +273,7 @@ fun Formatted(h: Hub, raw: String) {
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
-                                (if (expanded) "▾ " else "▸ ") + part.summary,
+                                (if (expanded) "▾ " else "▸ ") + label,
                                 fontWeight = FontWeight.Medium,
                                 fontSize = font.sp,
                             )

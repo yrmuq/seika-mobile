@@ -103,7 +103,7 @@ class SampleActivity : FragmentActivity() {
                             ) {
                                 fun sample(text: String = "", mine: Boolean = false) =
                                     json(
-                                        "content" to text,
+                                        "body" to text,
                                         "sender_user_id" to if (mine) "me" else "ada",
                                         "created_at" to time,
                                     )
