@@ -25,7 +25,7 @@ class ParityTest {
     fun manualUnreadKeepsRealCountsAndMuteExpires() {
         val chat = json("manual_unread" to true, "muted_until" to 700)
         assertEquals(1, chat.unreadBadge())
-        assertEquals(listOf("Unread"), chatSections(listOf(chat), "All").keys.toList())
+        assertEquals(listOf("People"), chatSections(listOf(chat), "All").keys.toList())
         assertTrue(chat.muted(699))
         assertFalse(chat.muted(700))
         chat.put("unread_count", 4).put("muted_until", -1)
@@ -76,10 +76,37 @@ class ParityTest {
         val chats = listOf(dm, bot, group)
         assertEquals(listOf("All", "People", "Groups", "Bots"), chatTabs(chats))
         assertEquals(
-            listOf("Unread groups", "People", "Bots"),
+            listOf("Groups", "People", "Bots"),
             chatSections(chats, "All").keys.toList(),
         )
         assertEquals(listOf(bot), chatSections(chats, "Bots").values.flatten())
+        val readNew =
+            json(
+                "id" to "r",
+                "kind" to "direct",
+                "is_bot_dm" to true,
+                "last_message_at" to "2026-01-03T00:00:00Z",
+            )
+        val unreadOld =
+            json(
+                "id" to "u1",
+                "kind" to "direct",
+                "is_bot_dm" to true,
+                "unread_count" to 1,
+                "last_message_at" to "2026-01-01T00:00:00Z",
+            )
+        val unreadNew =
+            json(
+                "id" to "u2",
+                "kind" to "direct",
+                "is_bot_dm" to true,
+                "unread_count" to 2,
+                "last_message_at" to "2026-01-02T00:00:00Z",
+            )
+        assertEquals(
+            listOf("u2", "u1", "r"),
+            chatSections(listOf(readNew, unreadOld, unreadNew), "All")["Bots"]?.map { it.id },
+        )
     }
 
     @Test

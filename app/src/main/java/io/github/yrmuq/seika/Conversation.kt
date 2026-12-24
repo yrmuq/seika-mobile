@@ -291,7 +291,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                 overscrollEffect = null,
                 reverseLayout = true,
                 contentPadding = PaddingValues(10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(filtered, key = { it.id }) { msg -> Bubble(h, a, msg, d) }
                 if (messages.size >= 100)
@@ -574,6 +574,32 @@ fun Conversation(h: Hub, a: Account, id: String) {
 }
 
 @Composable
+private fun LinkButton(
+    sign: String,
+    url: String,
+    shape: RoundedCornerShape,
+    modifier: Modifier,
+    colors: ButtonColors,
+    fontSize: TextUnit,
+) {
+    val openUrl = LocalUriHandler.current
+    Button(
+        onClick = { runCatching { openUrl.openUri(url) } },
+        modifier = modifier,
+        shape = shape,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        colors = colors,
+    ) {
+        Text(
+            "$sign ↗",
+            fontSize = fontSize,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
     val mine = m.str("sender_user_id") == a.uid
     val call = m.optJSONObject("call_history")
@@ -599,20 +625,46 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
         return
     }
     val editable = mine && Instant.now().isBefore(time.plus(3, ChronoUnit.HOURS))
+    val validButtons =
+        m.items("buttons").mapNotNull { b ->
+            val link = b.str("url").takeIf { it.isNotBlank() && web(it) } ?: return@mapNotNull null
+            val sign = b.str("sign").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            sign to link
+        }
+    val hasButtons = validButtons.isNotEmpty()
+    val bubbleShape =
+        if (hasButtons)
+            RoundedCornerShape(
+                topStart = 18.dp,
+                topEnd = 18.dp,
+                bottomStart = 4.dp,
+                bottomEnd = 4.dp,
+            )
+        else RoundedCornerShape(18.dp)
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
     ) {
-        Surface(
+        Column(
             Modifier.fillMaxWidth(0.85f)
                 .wrapContentWidth(if (mine) Alignment.End else Alignment.Start)
-                .combinedClickable(onClick = {}, onLongClick = { menu = true }),
-            shape = RoundedCornerShape(18.dp),
-            color =
-                if (mine) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.secondaryContainer,
+                .let { if (hasButtons) it.width(IntrinsicSize.Max) else it },
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Column(Modifier.width(IntrinsicSize.Max).padding(s.metric("card_padding").dp, 8.dp)) {
+            Surface(
+                (if (hasButtons) Modifier.fillMaxWidth() else Modifier)
+                    .combinedClickable(onClick = {}, onLongClick = { menu = true }),
+                shape = bubbleShape,
+                color =
+                    if (mine) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.secondaryContainer,
+            ) {
+                Column(
+                    Modifier.let {
+                            if (hasButtons) it.fillMaxWidth() else it.width(IntrinsicSize.Max)
+                        }
+                        .padding(s.metric("card_padding").dp, 8.dp)
+                ) {
                 if (group && !mine)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -671,6 +723,7 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                 m.str("title").takeIf { it.isNotBlank() }?.let { title ->
                     Text(
                         title,
+                        Modifier.padding(bottom = 6.dp),
                         fontWeight = FontWeight.SemiBold,
                         fontSize = s.metric("message").sp,
                     )
@@ -701,33 +754,6 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                 }
                 for (f in m.items("attachments")) Media(h, a, f, false)
                 for (card in m.items("shares")) ShareCard(h, a, m.id, card)
-                val buttons = m.items("buttons")
-                if (buttons.isNotEmpty()) {
-                    FlowRow(
-                        Modifier.padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        for (b in buttons) {
-                            val link = b.str("url").takeIf { it.isNotBlank() && web(it) }
-                                ?: continue
-                            val sign = b.str("sign").takeIf { it.isNotBlank() } ?: continue
-                            Button(
-                                onClick = { runCatching { openUrl.openUri(link) } },
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding =
-                                    PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                colors =
-                                    ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    ),
-                            ) {
-                                Text("$sign ↗", fontSize = s.metric("bot_button").sp)
-                            }
-                        }
-                    }
-                }
                 Spacer(Modifier.height(s.metric("message_footer_gap").dp))
                 Row(
                     Modifier.fillMaxWidth(),
@@ -804,6 +830,92 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                                 confirm = true
                             },
                         )
+                }
+            }
+        }
+            if (hasButtons) {
+                val btnColors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    )
+                val fontSize = s.metric("bot_button").sp
+                when (validButtons.size) {
+                    1 -> {
+                        val (sign, url) = validButtons[0]
+                        LinkButton(
+                            sign,
+                            url,
+                            RoundedCornerShape(
+                                topStart = 4.dp,
+                                topEnd = 4.dp,
+                                bottomStart = 18.dp,
+                                bottomEnd = 18.dp,
+                            ),
+                            Modifier.fillMaxWidth(),
+                            btnColors,
+                            fontSize,
+                        )
+                    }
+                    2 -> {
+                        val (s0, u0) = validButtons[0]
+                        val (s1, u1) = validButtons[1]
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            LinkButton(
+                                s0,
+                                u0,
+                                RoundedCornerShape(
+                                    topStart = 4.dp,
+                                    topEnd = 0.dp,
+                                    bottomStart = 18.dp,
+                                    bottomEnd = 0.dp,
+                                ),
+                                Modifier.weight(1f),
+                                btnColors,
+                                fontSize,
+                            )
+                            LinkButton(
+                                s1,
+                                u1,
+                                RoundedCornerShape(
+                                    topStart = 0.dp,
+                                    topEnd = 4.dp,
+                                    bottomStart = 0.dp,
+                                    bottomEnd = 18.dp,
+                                ),
+                                Modifier.weight(1f),
+                                btnColors,
+                                fontSize,
+                            )
+                        }
+                    }
+                    else -> {
+                        Column(
+                            Modifier.fillMaxWidth().padding(top = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            for (pair in validButtons.chunked(2)) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    for ((sign, url) in pair) {
+                                        LinkButton(
+                                            sign,
+                                            url,
+                                            RoundedCornerShape(12.dp),
+                                            Modifier.weight(1f),
+                                            btnColors,
+                                            fontSize,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

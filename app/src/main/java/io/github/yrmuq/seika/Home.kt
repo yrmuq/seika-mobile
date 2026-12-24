@@ -284,22 +284,24 @@ fun chatTabs(chats: List<Obj>): List<String> {
     else listOf("All") + listOf("People", "Groups", "Bots").filter { it in present }
 }
 
+private fun Obj.lastMessageInstant(): Instant =
+    runCatching { Instant.parse(str("last_message_at")) }.getOrDefault(Instant.EPOCH)
+
 fun chatSections(chats: List<Obj>, cat: String): Map<String, List<Obj>> {
     val grouped =
         chats
             .filter { cat == "All" || category(it) == cat }
-            .groupBy {
-                val k = category(it)
-                if (it.unreadBadge() == 0) k
-                else
-                    when (k) {
-                        "Groups" -> "Unread groups"
-                        "Bots" -> "Unread bots"
-                        else -> "Unread"
-                    }
+            .groupBy(::category)
+    return listOf("Groups", "People", "Bots")
+        .mapNotNull { label ->
+            grouped[label]?.let { list ->
+                label to
+                    list.sortedWith(
+                        compareByDescending<Obj> { it.unreadBadge() > 0 }
+                            .thenByDescending { it.lastMessageInstant() }
+                    )
             }
-    return listOf("Unread groups", "Unread", "Unread bots", "Groups", "People", "Bots")
-        .mapNotNull { label -> grouped[label]?.let { label to it } }
+        }
         .toMap()
 }
 
@@ -372,10 +374,10 @@ private fun ChatRow(
                 chat.optJSONObject("last_call_history")?.let {
                     if (it.optBoolean("active")) t("Call started")
                     else historyLabel(it, a.uid, group)
-                } ?: chat.str("last_message_preview"),
+                } ?: plainPreview(chat.str("last_message_preview"), t("Spoiler")),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = s.metric("preview").sp,
-                maxLines = 1,
+                maxLines = s.number("preview_lines", 1).coerceIn(1, 4),
                 overflow = TextOverflow.Ellipsis,
             )
         }

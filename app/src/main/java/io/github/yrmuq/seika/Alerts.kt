@@ -20,7 +20,7 @@ private const val ONGOING = 22
 class Alerts(val h: Hub) {
     private val app = h.app
     private val nm = app.getSystemService(NotificationManager::class.java)
-    private val waiting = mutableMapOf<String, Job>()
+    private val waiting = mutableMapOf<String, Pair<String, Job>>()
     private val rings = mutableSetOf<String>()
     private val cancelled = linkedSetOf<String>()
 
@@ -117,8 +117,23 @@ class Alerts(val h: Hub) {
     }
 
     fun dismiss(a: Account, id: String) {
-        waiting.remove(a.key + id)?.cancel()
+        val chatKey = a.key + ":" + id
+        val jobs =
+            synchronized(waiting) {
+                val matched = waiting.entries.filter { it.value.first == chatKey }.map { it.key }
+                matched.mapNotNull { waiting.remove(it)?.second }
+            }
+        jobs.forEach { it.cancel() }
         nm.cancel(a.key + id, 2)
+        runCatching {
+            nm.activeNotifications
+                .filter {
+                    it.id == 2 &&
+                        it.notification.extras.getString("account") == a.key &&
+                        it.notification.extras.getString("chat") == id
+                }
+                .forEach { nm.cancel(it.tag, 2) }
+        }
     }
 
     fun message(
@@ -133,68 +148,126 @@ class Alerts(val h: Hub) {
     ) {
         if (!h.ready || a.removed || item.isEmpty() || priority == "silent") return
         val critical = priority == "critical"
-        val tag = if (collapse.isNotBlank()) a.key + ":" + collapse else a.key + id
-        waiting.remove(tag)?.cancel()
-        waiting[tag] =
+        val chatKey = a.key + ":" + id
+        val isGroupHint = h.active === a && h.chats.find { it.id == id }?.str("kind") == "group"
+        val waitTag =
+            when {
+                collapse.isNotBlank() -> a.key + ":" + id + ":" + collapse
+                isGroupHint -> a.key + id
+                else -> a.key + ":msg:" + item
+            }
+        synchronized(waiting) { waiting.remove(waitTag)?.second }?.cancel()
+        val job =
             h.scope.launch {
-                if (!critical) delay(1400)
-                runCatching {
-                    val chat = Obj(a.request("chats/$id"))
-                    if ((!critical && chat.muted()) || chat.optInt("unread_count") == 0)
-                        return@launch
-                    val m =
-                        a.list("chats/$id/messages?limit=20").find { it.id == item }
-                            ?: return@launch
-                    val read =
-                        chat
-                            .items("members")
-                            .find { it.str("user_id") == a.uid }
-                            ?.str("last_read_at")
-                    if (
-                        !read.isNullOrEmpty() &&
-                            !Instant.parse(read).isBefore(Instant.parse(m.str("created_at")))
-                    )
-                        return@launch
-                    channels()
-                    val level = h.config.number(a.key + ".privacy", 0)
-                    val sender = m.str("sender_name").ifBlank { "Seika" }
-                    val msgTitle = m.str("title")
-                    val title =
-                        if (level < 2)
-                            pushTitle.ifBlank {
-                                if (msgTitle.isNotBlank()) "$sender: $msgTitle" else sender
+                try {
+                    if (!critical) delay(1400)
+                    runCatching {
+                        val chat = Obj(a.request("chats/$id"))
+                        if ((!critical && chat.muted()) || chat.optInt("unread_count") == 0)
+                            return@launch
+                        val m =
+                            a.list("chats/$id/messages?limit=20").find { it.id == item }
+                                ?: return@launch
+                        val read =
+                            chat
+                                .items("members")
+                                .find { it.str("user_id") == a.uid }
+                                ?.str("last_read_at")
+                        if (
+                            !read.isNullOrEmpty() &&
+                                !Instant.parse(read).isBefore(Instant.parse(m.str("created_at")))
+                        )
+                            return@launch
+                        channels()
+                        val level = h.config.number(a.key + ".privacy", 0)
+                        val sender = m.str("sender_name").ifBlank { "Seika" }
+                        val msgTitle = m.str("title")
+                        val title =
+                            if (level < 2)
+                                pushTitle.ifBlank {
+                                    if (msgTitle.isNotBlank()) "$sender: $msgTitle" else sender
+                                }
+                            else "Seika"
+                        val body =
+                            if (level == 0)
+                                pushBody.ifBlank {
+                                    m.str("body").ifBlank { msgTitle.ifBlank { t("Attachment") } }
+                                }
+                            else t("New message")
+                        val builder =
+                            Notification.Builder(app, if (critical) "critical" else "messages")
+                                .setSmallIcon(R.drawable.status)
+                                .setContentTitle(title)
+                                .setContentText(body)
+                                .setAutoCancel(true)
+                                .setContentIntent(intent(a, id))
+                                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                                .addExtras(
+                                    android.os.Bundle().apply {
+                                        putString("account", a.key)
+                                        putString("chat", id)
+                                    }
+                                )
+                        val botId = m.str("sender_bot_id")
+                        val botAvatar =
+                            if (level < 2 && botId.isNotBlank()) {
+                                val botEntry =
+                                    chat.items("bots").find { it.str("bot_id") == botId }
+                                val avatarPath =
+                                    botEntry?.str("avatar_url").orEmpty().ifBlank {
+                                        if (botEntry == null) "/api/v1/bots/$botId/avatar" else ""
+                                    }
+                                if (avatarPath.isNotBlank()) {
+                                    runCatching { a.avatar(avatarPath) }
+                                        .getOrNull()
+                                        ?.let { bytes ->
+                                            android.graphics.BitmapFactory.decodeByteArray(
+                                                bytes,
+                                                0,
+                                                bytes.size,
+                                            )
+                                        }
+                                } else null
+                            } else null
+                        if (botAvatar != null) builder.setLargeIcon(botAvatar)
+                        val posterUrl = imageUrl.ifBlank { m.str("image_url") }
+                        if (level == 0 && posterUrl.isNotBlank() && web(posterUrl)) {
+                            runCatching { linkMedia(posterUrl, true, true)?.image }
+                                .getOrNull()
+                                ?.let { bytes ->
+                                    android.graphics.BitmapFactory.decodeByteArray(
+                                        bytes,
+                                        0,
+                                        bytes.size,
+                                    )
+                                }
+                                ?.let { bmp ->
+                                    if (botAvatar == null) builder.setLargeIcon(bmp)
+                                    builder.setStyle(
+                                        Notification.BigPictureStyle()
+                                            .bigPicture(bmp)
+                                            .bigLargeIcon(null as android.graphics.Bitmap?)
+                                    )
+                                }
+                        }
+                        val notifyTag =
+                            when {
+                                collapse.isNotBlank() -> a.key + ":" + id + ":" + collapse
+                                chat.str("kind") == "group" -> a.key + id
+                                else -> a.key + ":msg:" + item
                             }
-                        else "Seika"
-                    val body =
-                        if (level == 0)
-                            pushBody.ifBlank {
-                                m.str("body").ifBlank { msgTitle.ifBlank { t("Attachment") } }
-                            }
-                        else t("New message")
-                    val builder =
-                        Notification.Builder(app, if (critical) "critical" else "messages")
-                            .setSmallIcon(R.drawable.status)
-                            .setContentTitle(title)
-                            .setContentText(body)
-                            .setAutoCancel(true)
-                            .setContentIntent(intent(a, id))
-                            .setVisibility(Notification.VISIBILITY_PRIVATE)
-                    val posterUrl = imageUrl.ifBlank { m.str("image_url") }
-                    if (level == 0 && posterUrl.isNotBlank() && web(posterUrl)) {
-                        runCatching { linkMedia(posterUrl, true, true)?.image }
-                            .getOrNull()
-                            ?.let { bytes ->
-                                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                            }
-                            ?.let { bmp ->
-                                builder
-                                    .setLargeIcon(bmp)
-                                    .setStyle(Notification.BigPictureStyle().bigPicture(bmp))
-                            }
+                        nm.notify(notifyTag, 2, builder.build())
                     }
-                    nm.notify(tag, 2, builder.build())
+                } finally {
+                    val current = coroutineContext[Job]
+                    synchronized(waiting) {
+                        if (waiting[waitTag]?.second === current) waiting.remove(waitTag)
+                    }
                 }
             }
+        synchronized(waiting) {
+            if (job.isActive) waiting[waitTag] = chatKey to job
+        }
     }
 
     fun ring(a: Account, chat: String, id: String, name: String) {

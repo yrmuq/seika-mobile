@@ -100,7 +100,7 @@ fun Preferences(h: Hub, a: Account, close: () -> Unit) {
     val sections =
         linkedMapOf(
             "General" to Icons.Default.Settings,
-            "Theme" to Icons.Default.Palette,
+            "Appearance" to Icons.Default.Palette,
             "Sound" to Icons.Default.VolumeUp,
             "Camera" to Icons.Default.Videocam,
             "Notifications" to Icons.Default.Notifications,
@@ -222,13 +222,20 @@ fun Preferences(h: Hub, a: Account, close: () -> Unit) {
                                     h.logout(a)
                                 }
                         }
-                        "Theme" -> {
+                        "Appearance" -> {
                             Choice(
                                 "Theme",
                                 s["theme"],
                                 mapOf("" to "System", "dark" to "Dark", "light" to "Light"),
                             ) {
                                 s["theme"] = it
+                            }
+                            Choice(
+                                "Preview lines",
+                                s["preview_lines"].ifBlank { "1" },
+                                mapOf("1" to "1", "2" to "2", "3" to "3", "4" to "4"),
+                            ) {
+                                s["preview_lines"] = it
                             }
                             Toggle(s, "material", "Material You")
                             if (!s.flag("material")) ThemeColors(s)

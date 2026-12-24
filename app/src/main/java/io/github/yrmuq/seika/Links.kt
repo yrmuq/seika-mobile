@@ -125,6 +125,69 @@ private fun splitSpoilers(raw: String): List<RichSegment>? {
     return out
 }
 
+fun plainPreview(raw: String, spoilerLabel: String = t("Spoiler")): String {
+    if (raw.isEmpty()) return ""
+    val segments = splitSpoilers(raw) ?: listOf(RichSegment.Plain(raw))
+    val out = StringBuilder()
+    for (part in segments) {
+        when (part) {
+            is RichSegment.Spoiler -> out.append(part.title.ifBlank { spoilerLabel })
+            is RichSegment.Plain -> {
+                val chunk = part.text
+                if (chunk.isBlank()) {
+                    out.append(chunk)
+                    continue
+                }
+                val leadNl = chunk.takeWhile { it == '\n' }.length
+                repeat(leadNl) { out.append('\n') }
+                val core = chunk.trim('\n')
+                val leadIndent = core.takeWhile { it == ' ' || it == '\t' }
+                val doc = Jsoup.parseBodyFragment(html.render(md.parse(core)))
+                val sb = StringBuilder()
+                if (leadIndent.isNotEmpty() && !core.startsWith("```")) sb.append(leadIndent)
+                fun walk(node: org.jsoup.nodes.Node, depth: Int) {
+                    if (depth > 32) return
+                    if (node is org.jsoup.nodes.TextNode) {
+                        val v = node.wholeText
+                        if (v.isBlank() && v.contains('\n')) return
+                        sb.append(v)
+                    } else if (node is org.jsoup.nodes.Element) {
+                        val tag = node.normalName()
+                        if (tag == "br") {
+                            sb.append('\n')
+                            return
+                        }
+                        val block =
+                            tag in
+                                setOf(
+                                    "p",
+                                    "li",
+                                    "tr",
+                                    "div",
+                                    "blockquote",
+                                    "pre",
+                                    "h1",
+                                    "h2",
+                                    "h3",
+                                    "h4",
+                                    "h5",
+                                    "h6",
+                                )
+                        if (block && sb.isNotEmpty() && !sb.endsWith('\n')) sb.append('\n')
+                        node.childNodes().forEach { walk(it, depth + 1) }
+                        if (block && sb.isNotEmpty() && !sb.endsWith('\n')) sb.append('\n')
+                    }
+                }
+                walk(doc.body(), 0)
+                out.append(sb.toString().trimEnd('\n'))
+                val trailNl = chunk.takeLastWhile { it == '\n' }.length
+                repeat(trailNl) { out.append('\n') }
+            }
+        }
+    }
+    return out.toString().trimEnd('\n')
+}
+
 fun youtube(host: String) =
     host.lowercase() in
         setOf(
