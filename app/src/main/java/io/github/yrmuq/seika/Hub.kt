@@ -20,6 +20,7 @@ class Seika : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        initLinkMediaCache(this)
         hub = Hub(this)
         hub.start()
     }
@@ -532,23 +533,28 @@ class Cleanup(context: Context, params: WorkerParameters) : CoroutineWorker(cont
     override suspend fun doWork(): Result {
         val h = applicationContext.hub
         while (!h.ready) delay(100)
-        h.accounts.forEach { a ->
-            val days = h.config.number("days", 30)
-            val limit = h.config.number("gb", 5).toLong() * 1024 * 1024 * 1024
+        val days = h.config.number("days", 30)
+        val limit = h.config.number("gb", 5).toLong() * 1024 * 1024 * 1024
+        val cutoff = System.currentTimeMillis() - days * 86400000L
+        fun prune(root: File) {
+            if (!root.exists()) return
             var total = 0L
-            File(applicationContext.cacheDir, a.key)
-                .listFiles()
-                ?.sortedByDescending { it.lastModified() }
-                ?.forEach {
+            root
+                .walkTopDown()
+                .filter { it.isFile }
+                .sortedByDescending { it.lastModified() }
+                .forEach {
                     total += it.length()
-                    if (
-                        (days > 0 &&
-                            it.lastModified() < System.currentTimeMillis() - days * 86400000L) ||
-                            (limit > 0 && total > limit)
-                    )
+                    if ((days > 0 && it.lastModified() < cutoff) || (limit > 0 && total > limit)) {
                         it.delete()
+                    }
                 }
         }
+        h.accounts.forEach { a ->
+            prune(File(mediaCacheDir(applicationContext), a.key))
+            prune(File(applicationContext.cacheDir, a.key))
+        }
+        prune(File(mediaCacheDir(applicationContext), "external_media"))
         return Result.success()
     }
 }

@@ -5,7 +5,7 @@
 - `Security.kt` implements PIN and biometric setup, unlock and delay selection. `Colors.kt` handles custom colors and Material You.
 - `History.kt` formats local dates for calls and last-seen status and renders call cards, `Profiles.kt` manages avatars, groups and bots, and `Links.kt` and `LinkMedia.kt` render Markdown + `[spoiler]` messages (with raw HTML escaped) and load external images.
 - `Camera.kt` processes local camera frames. `Cues.kt` plays call actions and `Wave.kt` decodes voice notes for the seek bar.
-- `Data.kt` implements per-account Retrofit and OkHttp access, Room storage and the Android Keystore session vault.
+- `Data.kt` implements per-account Retrofit and OkHttp access, Room storage, the Android Keystore session vault, persistent `filesDir/media_cache` file storage, and `AvatarCache` (RAM `ImageBitmap`/bytes + disk cache).
 - `Hub.kt` connects chat state, WebSocket events including incremental presence updates and WorkManager delivery and cleanup.
 - `Alerts.kt` handles notification channels, the foreground service and UnifiedPush. The full and foss source sets provide separate FirebaseMode implementations.
 - `Calls.kt` manages Android Telecom, LiveKit, track subscriptions and MediaProjection. `Voice.kt` connects audio processing, MediaCodec, Ogg muxing, playback and proximity.

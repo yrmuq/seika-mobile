@@ -30,6 +30,7 @@ fun AvatarPicker(h: Hub, a: Account, route: String) {
                             }
                         }
                     a.changeAvatar(route, bytes)
+                    withContext(Dispatchers.IO) { AvatarCache.evictAccount(h.app, a.key) }
                     if (route == "users/me") {
                         a.data.put("user", Obj(a.request(route)))
                         a.persist()

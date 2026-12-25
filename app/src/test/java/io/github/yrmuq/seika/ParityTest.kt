@@ -272,4 +272,14 @@ class ParityTest {
             detectImageMime(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())),
         )
     }
+
+    @Test
+    fun cacheKeyHashIsDeterministicAndDistinct() {
+        val a = cacheKeyHash("/api/v1/bots/1/avatar")
+        val b = cacheKeyHash("/api/v1/bots/1/avatar")
+        val c = cacheKeyHash("/api/v1/bots/2/avatar")
+        assertEquals(64, a.length)
+        assertEquals(a, b)
+        assertNotEquals(a, c)
+    }
 }

@@ -246,8 +246,7 @@ class Alerts(val h: Hub) {
                                 avatarPath
                                     .takeIf { it.isNotBlank() }
                                     ?.let { path ->
-                                        runCatching { a.avatar(path) }
-                                            .getOrNull()
+                                        AvatarCache.loadBytes(app, a, path)
                                             ?.let { bytes -> circleAvatar(bytes) }
                                     } ?: monogramAvatar(sender)
                             val mePerson =

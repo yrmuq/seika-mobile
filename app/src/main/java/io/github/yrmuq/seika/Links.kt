@@ -21,12 +21,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import java.net.URI
 import kotlinx.coroutines.*
 import org.commonmark.parser.Parser
@@ -333,8 +335,17 @@ private fun Banner(
             ),
     ) {
         val icon = Modifier.size(iconSize.dp)
-        if (media?.icon != null) AsyncImage(media.icon, null, icon)
-        else Icon(Icons.Default.Language, null, icon, tint = fg)
+        if (media?.icon != null) {
+            val ctx = LocalContext.current
+            val iconReq =
+                remember(media.icon, url) {
+                    ImageRequest.Builder(ctx)
+                        .data(media.icon)
+                        .memoryCacheKey("ext-icon:$url")
+                        .build()
+                }
+            AsyncImage(iconReq, null, icon)
+        } else Icon(Icons.Default.Language, null, icon, tint = fg)
         Text(
             domain(url),
             color = fg,
@@ -350,9 +361,14 @@ private fun Banner(
 @Composable
 private fun CardImage(media: LinkMedia?, url: String) {
     val open = LocalUriHandler.current
-    media?.image?.let {
+    val ctx = LocalContext.current
+    media?.image?.let { bytes ->
+        val req =
+            remember(bytes, url) {
+                ImageRequest.Builder(ctx).data(bytes).memoryCacheKey("ext-card:$url").build()
+            }
         AsyncImage(
-            it,
+            req,
             domain(url),
             Modifier.width(288.dp)
                 .heightIn(max = 232.dp)
@@ -372,9 +388,12 @@ private fun loaded(
     inline: Boolean = false,
 ): LinkMedia? {
     if (!allowed) return null
-    return key(url, single, inline) {
-        produceState<LinkMedia?>(null) { value = linkMedia(url, single, inline) }.value
+    var media by
+        remember(url, single, inline) { mutableStateOf(cachedLinkMedia(url, single, inline)) }
+    LaunchedEffect(url, single, inline) {
+        if (media == null) media = linkMedia(url, single, inline)
     }
+    return media
 }
 
 @Composable

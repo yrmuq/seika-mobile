@@ -1,14 +1,22 @@
 package io.github.yrmuq.seika
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.LruCache
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.room.*
 import java.io.File
+import java.nio.ByteBuffer
 import java.security.KeyStore
+import java.security.MessageDigest
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import javax.crypto.*
@@ -285,6 +293,7 @@ class Account(val data: Obj, private val vault: Vault) {
                 .addFormDataPart("avatar", "avatar", bytes.toRequestBody())
                 .build()
         auth { api.send("$route/avatar", body).close() }
+        AvatarCache.evictMemory(key)
         avatarRevision++
     }
 
@@ -293,6 +302,14 @@ class Account(val data: Obj, private val vault: Vault) {
             require(path.matches(Regex("/api/v1/(users|bots|chats)/[a-fA-F0-9-]+/avatar")))
             auth { api.read(path.removePrefix("/api/v1/")).use { it.bytes() } }
         }
+
+    fun cachedFile(context: Context, id: String): File? {
+        if (runCatching { UUID.fromString(id) }.isFailure) return null
+        val target = File(mediaCacheDir(context), "$key/$id")
+        if (target.isFile) return target
+        val legacy = File(context.cacheDir, "$key/$id")
+        return legacy.takeIf { it.isFile }
+    }
 
     suspend fun upload(chat: String, file: File): Obj =
         withContext(Dispatchers.IO) {
@@ -308,10 +325,20 @@ class Account(val data: Obj, private val vault: Vault) {
     suspend fun file(context: Context, id: String): File =
         withContext(Dispatchers.IO) {
             UUID.fromString(id)
-            val target = File(context.cacheDir, "$key/$id")
+            val target = File(mediaCacheDir(context), "$key/$id")
             if (target.isFile) {
                 target.setLastModified(System.currentTimeMillis())
                 return@withContext target
+            }
+            val legacy = File(context.cacheDir, "$key/$id")
+            if (legacy.isFile) {
+                target.parentFile!!.mkdirs()
+                if (legacy.renameTo(target)) {
+                    target.setLastModified(System.currentTimeMillis())
+                    return@withContext target
+                }
+                legacy.setLastModified(System.currentTimeMillis())
+                return@withContext legacy
             }
             target.parentFile!!.mkdirs()
             val tmp = File.createTempFile("download", null, target.parentFile)
@@ -338,4 +365,185 @@ class Account(val data: Obj, private val vault: Vault) {
                 tmp.delete()
             }
         }
+}
+
+fun mediaCacheDir(context: Context): File = File(context.filesDir, "media_cache")
+
+internal fun cacheKeyHash(value: String): String =
+    MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+
+object AvatarCache {
+    private const val REVALIDATE_MS = 5 * 60 * 1000L
+
+    private val bytesCache =
+        object : LruCache<String, ByteArray>(16 * 1024 * 1024) {
+            override fun sizeOf(key: String, value: ByteArray) = value.size.coerceAtLeast(1)
+        }
+
+    private val bitmapCache =
+        object : LruCache<String, ImageBitmap>(24 * 1024 * 1024) {
+            override fun sizeOf(key: String, value: ImageBitmap) =
+                (value.width * value.height * 4).coerceAtLeast(1024)
+        }
+
+    private val revalidated = Collections.synchronizedSet(HashSet<String>())
+
+    private fun bytesKey(accountKey: String, path: String) = "$accountKey|$path"
+
+    private fun bitmapKey(accountKey: String, path: String, revision: Int, px: Int) =
+        "$accountKey|$path|$revision|$px"
+
+    private fun diskFile(context: Context, accountKey: String, path: String): File =
+        File(File(File(mediaCacheDir(context), accountKey), "avatars"), "${cacheKeyHash(path)}.img")
+
+    fun peekBitmap(accountKey: String, path: String, revision: Int, px: Int): ImageBitmap? =
+        bitmapCache.get(bitmapKey(accountKey, path, revision, px))
+
+    fun putBitmap(
+        accountKey: String,
+        path: String,
+        revision: Int,
+        px: Int,
+        bitmap: ImageBitmap,
+    ) {
+        bitmapCache.put(bitmapKey(accountKey, path, revision, px), bitmap)
+    }
+
+    fun evictMemory(accountKey: String) {
+        val prefix = "$accountKey|"
+        bytesCache.snapshot().keys.filter { it.startsWith(prefix) }.forEach {
+            bytesCache.remove(it)
+        }
+        bitmapCache.snapshot().keys.filter { it.startsWith(prefix) }.forEach {
+            bitmapCache.remove(it)
+        }
+        synchronized(revalidated) { revalidated.removeAll { it.startsWith(prefix) } }
+    }
+
+    fun evictAccount(context: Context, accountKey: String) {
+        evictMemory(accountKey)
+        File(File(mediaCacheDir(context), accountKey), "avatars").deleteRecursively()
+    }
+
+    private fun writeDisk(target: File, bytes: ByteArray) {
+        runCatching {
+            target.parentFile?.mkdirs()
+            val tmp = File.createTempFile("avatar", null, target.parentFile)
+            try {
+                tmp.writeBytes(bytes)
+                if (!tmp.renameTo(target)) target.writeBytes(bytes)
+            } finally {
+                tmp.delete()
+            }
+        }
+    }
+
+    suspend fun loadBytes(context: Context, account: Account, path: String): ByteArray? {
+        val key = bytesKey(account.key, path)
+        bytesCache.get(key)?.let {
+            return it
+        }
+        return withContext(Dispatchers.IO) {
+            val file = diskFile(context, account.key, path)
+            if (file.isFile && file.length() > 0) {
+                val diskBytes = runCatching { file.readBytes() }.getOrNull()
+                if (diskBytes != null && diskBytes.isNotEmpty()) {
+                    file.setLastModified(System.currentTimeMillis())
+                    bytesCache.put(key, diskBytes)
+                    return@withContext diskBytes
+                }
+            }
+            val fresh = runCatching { account.avatar(path) }.getOrNull() ?: return@withContext null
+            if (fresh.isEmpty()) return@withContext null
+            writeDisk(file, fresh)
+            bytesCache.put(key, fresh)
+            revalidated.add(key)
+            fresh
+        }
+    }
+
+    suspend fun revalidateIfNeeded(context: Context, account: Account, path: String): ByteArray? {
+        val key = bytesKey(account.key, path)
+        if (!revalidated.add(key)) return null
+        return withContext(Dispatchers.IO) {
+            val file = diskFile(context, account.key, path)
+            if (file.isFile && System.currentTimeMillis() - file.lastModified() < REVALIDATE_MS) {
+                return@withContext null
+            }
+            val fresh = runCatching { account.avatar(path) }.getOrNull() ?: return@withContext null
+            if (fresh.isEmpty()) return@withContext null
+            val previous = bytesCache.get(key)
+            if (previous != null && previous.contentEquals(fresh)) {
+                runCatching { file.setLastModified(System.currentTimeMillis()) }
+                return@withContext null
+            }
+            writeDisk(file, fresh)
+            bytesCache.put(key, fresh)
+            val prefix = "${account.key}|$path|"
+            bitmapCache.snapshot().keys.filter { it.startsWith(prefix) }.forEach {
+                bitmapCache.remove(it)
+            }
+            fresh
+        }
+    }
+
+    fun decodeSquareBitmap(bytes: ByteArray, px: Int): ImageBitmap? =
+        runCatching {
+                val target = px.coerceAtLeast(32)
+                val decoded =
+                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) {
+                        decoder,
+                        info,
+                        _ ->
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        val srcW = info.size.width.coerceAtLeast(1)
+                        val srcH = info.size.height.coerceAtLeast(1)
+                        val minSide = minOf(srcW, srcH)
+                        if (minSide > target) {
+                            val scale = target.toFloat() / minSide
+                            decoder.setTargetSize(
+                                (srcW * scale).toInt().coerceAtLeast(target),
+                                (srcH * scale).toInt().coerceAtLeast(target),
+                            )
+                        }
+                    }
+                val side = minOf(decoded.width, decoded.height)
+                val cropped =
+                    if (decoded.width != decoded.height) {
+                        Bitmap.createBitmap(
+                            decoded,
+                            (decoded.width - side) / 2,
+                            (decoded.height - side) / 2,
+                            side,
+                            side,
+                        )
+                    } else decoded
+                val scaled =
+                    if (cropped.width > target || cropped.height > target) {
+                        Bitmap.createScaledBitmap(cropped, target, target, true)
+                    } else cropped
+                if (cropped !== decoded && scaled !== cropped) cropped.recycle()
+                if (scaled !== decoded) decoded.recycle()
+                scaled.asImageBitmap()
+            }
+            .getOrNull()
+
+    suspend fun loadBitmap(
+        context: Context,
+        account: Account,
+        path: String,
+        revision: Int,
+        px: Int,
+    ): ImageBitmap? {
+        peekBitmap(account.key, path, revision, px)?.let {
+            return it
+        }
+        val bytes = loadBytes(context, account, path) ?: return null
+        val decoded = withContext(Dispatchers.Default) { decodeSquareBitmap(bytes, px) }
+            ?: return null
+        putBitmap(account.key, path, revision, px, decoded)
+        return decoded
+    }
 }

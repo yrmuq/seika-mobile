@@ -73,18 +73,47 @@ fun AvatarImage(bytes: ByteArray, sizeDp: Int) {
 
 @Composable
 fun Avatar(a: Account, item: Obj?, title: String, size: Int) {
+    val ctx = LocalContext.current
     val path = item?.str("avatar_url").orEmpty()
-    val avatar by
-        produceState<ByteArray?>(null, a, path, a.avatarRevision) {
-            value = if (path.isNotBlank()) runCatching { a.avatar(path) }.getOrNull() else null
+    val px = with(LocalDensity.current) { size.dp.roundToPx().coerceAtLeast(32) }
+    val rev = a.avatarRevision
+    var bitmap by
+        remember(a.key, path, rev, px) {
+            mutableStateOf(
+                if (path.isNotBlank()) AvatarCache.peekBitmap(a.key, path, rev, px) else null
+            )
         }
+    LaunchedEffect(a.key, path, rev, px) {
+        if (path.isBlank()) {
+            bitmap = null
+            return@LaunchedEffect
+        }
+        if (bitmap == null) {
+            bitmap = AvatarCache.loadBitmap(ctx, a, path, rev, px)
+        }
+        val fresh = AvatarCache.revalidateIfNeeded(ctx, a, path)
+        if (fresh != null) {
+            withContext(Dispatchers.Default) { AvatarCache.decodeSquareBitmap(fresh, px) }
+                ?.let { decoded ->
+                    AvatarCache.putBitmap(a.key, path, rev, px, decoded)
+                    bitmap = decoded
+                }
+        }
+    }
     Box(
         Modifier.size(size.dp)
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.secondaryContainer),
         contentAlignment = Alignment.Center,
     ) {
-        if (avatar != null) AvatarImage(avatar!!, size)
+        if (bitmap != null)
+            Image(
+                bitmap = bitmap!!,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.High,
+            )
         else
             Text(
                 title.take(1).uppercase(),

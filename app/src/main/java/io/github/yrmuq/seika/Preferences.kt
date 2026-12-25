@@ -338,6 +338,9 @@ fun Preferences(h: Hub, a: Account, close: () -> Unit) {
                             Button({
                                 h.task {
                                     withContext(Dispatchers.IO) {
+                                        AvatarCache.evictAccount(ctx, a.key)
+                                        clearLinkMediaCache(ctx)
+                                        File(mediaCacheDir(ctx), a.key).deleteRecursively()
                                         File(ctx.cacheDir, a.key).deleteRecursively()
                                     }
                                 }

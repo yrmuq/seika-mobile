@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
@@ -33,6 +34,7 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import java.io.File
 import java.time.*
 import java.time.temporal.ChronoUnit
@@ -779,27 +781,33 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                         m.str("title").isNotBlank() ||
                         text.isNotBlank()
                 if (imageFile.isNotBlank()) {
-                    val poster by
-                        produceState<File?>(null, a, imageFile) {
-                            value = runCatching { a.file(h.app, imageFile) }.getOrNull()
-                        }
+                    var poster by
+                        remember(a.key, imageFile) { mutableStateOf(a.cachedFile(h.app, imageFile)) }
+                    LaunchedEffect(a.key, imageFile) {
+                        if (poster == null)
+                            poster = runCatching { a.file(h.app, imageFile) }.getOrNull()
+                    }
                     poster?.let {
                         if (hasAboveImage) Spacer(Modifier.height(10.dp))
-                        Picture(it)
+                        Picture(it, "file:${a.key}:$imageFile")
                     }
                 } else if (imageUrl.isNotBlank() && web(imageUrl)) {
                     var consent by remember(m.id, imageUrl) { mutableStateOf(false) }
                     val allow = h.config.flag("external", true) || consent
                     if (allow) {
-                        val poster by
-                            produceState<ByteArray?>(null, imageUrl) {
-                                value =
+                        var poster by
+                            remember(imageUrl) {
+                                mutableStateOf(cachedLinkMedia(imageUrl, true, true)?.image)
+                            }
+                        LaunchedEffect(imageUrl) {
+                            if (poster == null)
+                                poster =
                                     runCatching { linkMedia(imageUrl, true, true)?.image }
                                         .getOrNull()
-                            }
+                        }
                         poster?.let {
                             if (hasAboveImage) Spacer(Modifier.height(10.dp))
-                            Picture(it)
+                            Picture(it, "ext:$imageUrl")
                         }
                     } else {
                         if (hasAboveImage) Spacer(Modifier.height(10.dp))
@@ -1016,9 +1024,20 @@ fun Media(h: Hub, a: Account, f: Obj, local: Boolean) {
         }
     val size = android.text.format.Formatter.formatShortFileSize(h.app, f.optLong("size_bytes"))
     if (image) {
-        val model by produceState<File?>(null, a, f) { value = runCatching { file() }.getOrNull() }
+        val fileId = f.id
+        val localPath = f.str("local")
+        var model by
+            remember(a.key, fileId, local, localPath) {
+                mutableStateOf(
+                    if (local && localPath.isNotEmpty()) File(localPath).takeIf { it.isFile }
+                    else a.cachedFile(h.app, fileId)
+                )
+            }
+        LaunchedEffect(a.key, fileId, local, localPath) {
+            if (model == null) model = runCatching { file() }.getOrNull()
+        }
         Box {
-            model?.let { Picture(it) }
+            model?.let { Picture(it, "file:${a.key}:${fileId.ifEmpty { localPath }}") }
                 ?: Text(
                     name,
                     Modifier.padding(bottom = if (local) 0.dp else 52.dp),
@@ -1100,10 +1119,17 @@ fun Media(h: Hub, a: Account, f: Obj, local: Boolean) {
 }
 
 @Composable
-fun Picture(model: Any) {
+fun Picture(model: Any, cacheKey: String? = null) {
     var open by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    val request =
+        remember(model, cacheKey) {
+            if (cacheKey != null) {
+                ImageRequest.Builder(ctx).data(model).memoryCacheKey(cacheKey).build()
+            } else model
+        }
     AsyncImage(
-        model,
+        request,
         null,
         Modifier.width(288.dp)
             .heightIn(min = 80.dp, max = 320.dp)
@@ -1116,7 +1142,7 @@ fun Picture(model: Any) {
             var pos by remember { mutableStateOf(Offset.Zero) }
             Box(Modifier.fillMaxSize().background(Color.Black)) {
                 AsyncImage(
-                    model,
+                    request,
                     null,
                     Modifier.fillMaxSize()
                         .graphicsLayer(

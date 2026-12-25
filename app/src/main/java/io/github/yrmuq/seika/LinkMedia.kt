@@ -1,5 +1,7 @@
 package io.github.yrmuq.seika
 
+import android.content.Context
+import java.io.File
 import java.net.*
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
@@ -109,6 +111,12 @@ fun metadata(base: String, html: String): Metadata {
 
 data class LinkMedia(val image: ByteArray? = null, val icon: ByteArray? = null)
 
+@Volatile private var externalMediaDir: File? = null
+
+fun initLinkMediaCache(context: Context) {
+    externalMediaDir = File(mediaCacheDir(context), "external_media")
+}
+
 private val cache by lazy {
     object : android.util.LruCache<String, LinkMedia>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: LinkMedia) =
@@ -117,11 +125,53 @@ private val cache by lazy {
 }
 private val loading = Dispatchers.IO.limitedParallelism(3)
 
+fun cachedLinkMedia(url: String, picture: Boolean, inlineImage: Boolean = false): LinkMedia? =
+    cache.get("$url/$picture/$inlineImage")
+
+fun clearLinkMediaCache(context: Context) {
+    cache.evictAll()
+    File(mediaCacheDir(context), "external_media").deleteRecursively()
+}
+
+private fun writeMediaAtomically(target: File, bytes: ByteArray) {
+    runCatching {
+        target.parentFile?.mkdirs()
+        val tmp = File.createTempFile("ext", null, target.parentFile)
+        try {
+            tmp.writeBytes(bytes)
+            if (!tmp.renameTo(target)) target.writeBytes(bytes)
+        } finally {
+            tmp.delete()
+        }
+    }
+}
+
 suspend fun linkMedia(url: String, picture: Boolean, inlineImage: Boolean = false) =
     withContext(loading) {
         val key = "$url/$picture/$inlineImage"
         cache.get(key)?.let {
             return@withContext it
+        }
+        val dir = externalMediaDir
+        val hash = if (dir != null) cacheKeyHash(key) else null
+        if (dir != null && hash != null) {
+            val imgFile = File(dir, "$hash.img")
+            val icoFile = File(dir, "$hash.ico")
+            val diskImg =
+                if (picture && imgFile.isFile && imgFile.length() > 0) {
+                    runCatching { imgFile.readBytes() }.getOrNull()?.also {
+                        runCatching { imgFile.setLastModified(System.currentTimeMillis()) }
+                    }
+                } else null
+            val diskIco =
+                if (!inlineImage && icoFile.isFile && icoFile.length() > 0) {
+                    runCatching { icoFile.readBytes() }.getOrNull()?.also {
+                        runCatching { icoFile.setLastModified(System.currentTimeMillis()) }
+                    }
+                } else null
+            if ((inlineImage && diskImg != null) || (!inlineImage && (diskImg != null || diskIco != null))) {
+                return@withContext LinkMedia(diskImg, diskIco).also { cache.put(key, it) }
+            }
         }
         fun image(src: String?) = src?.let { runCatching { fetch(it, false)?.data }.getOrNull() }
         val video = preview(url)
@@ -154,5 +204,9 @@ suspend fun linkMedia(url: String, picture: Boolean, inlineImage: Boolean = fals
                                 ?.resolve("/favicon.ico")
                                 ?.toString()
                 )
+        if (dir != null && hash != null) {
+            if (data != null && data.isNotEmpty()) writeMediaAtomically(File(dir, "$hash.img"), data)
+            if (icon != null && icon.isNotEmpty()) writeMediaAtomically(File(dir, "$hash.ico"), icon)
+        }
         LinkMedia(data, icon).also { cache.put(key, it) }
     }
