@@ -4,9 +4,17 @@ import android.annotation.SuppressLint
 import android.app.*
 import android.content.*
 import android.content.pm.ServiceInfo
+import android.graphics.*
+import android.graphics.drawable.Icon
 import android.media.*
 import android.os.IBinder
 import android.provider.Settings
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.StyleSpan
+import androidx.core.content.FileProvider
+import java.io.File
+import java.nio.ByteBuffer
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -181,25 +189,29 @@ class Alerts(val h: Hub) {
                         channels()
                         val level = h.config.number(a.key + ".privacy", 0)
                         val sender = m.str("sender_name").ifBlank { "Seika" }
-                        val msgTitle = m.str("title")
-                        val title =
-                            if (level < 2)
-                                pushTitle.ifBlank {
-                                    if (msgTitle.isNotBlank()) "$sender: $msgTitle" else sender
-                                }
-                            else "Seika"
-                        val body =
-                            if (level == 0)
-                                pushBody.ifBlank {
-                                    plainPreview(m.str("body"), t("Spoiler"), t("Hidden"))
-                                        .ifBlank { msgTitle.ifBlank { t("Attachment") } }
-                                }
-                            else t("New message")
+                        val msgTitle = m.str("title").trim()
+                        val localBody = plainPreview(m.str("body"), t("Spoiler"), t("Hidden"))
+                        val (headerLine, bodyText) =
+                            formatNotificationText(msgTitle, localBody, pushBody, t("Attachment"))
+                        val plainBody =
+                            if (level == 0) {
+                                if (headerLine.isNotEmpty()) "$headerLine\n$bodyText" else bodyText
+                            } else t("New message")
+                        val contentTitle =
+                            if (level < 2) {
+                                if (level == 0 && headerLine.isNotEmpty()) "$sender: $headerLine"
+                                else sender
+                            } else "Seika"
+                        val sentAt =
+                            runCatching { Instant.parse(m.str("created_at")).toEpochMilli() }
+                                .getOrElse { System.currentTimeMillis() }
                         val builder =
                             Notification.Builder(app, if (critical) "critical" else "messages")
                                 .setSmallIcon(R.drawable.status)
-                                .setContentTitle(title)
-                                .setContentText(body)
+                                .setContentTitle(contentTitle)
+                                .setContentText(plainBody)
+                                .setWhen(sentAt)
+                                .setShowWhen(true)
                                 .setAutoCancel(true)
                                 .setContentIntent(intent(a, id))
                                 .setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -209,47 +221,97 @@ class Alerts(val h: Hub) {
                                         putString("chat", id)
                                     }
                                 )
-                        val botId = m.str("sender_bot_id")
-                        val botAvatar =
-                            if (level < 2 && botId.isNotBlank()) {
-                                val botEntry =
-                                    chat.items("bots").find { it.str("bot_id") == botId }
-                                val avatarPath =
-                                    botEntry?.str("avatar_url").orEmpty().ifBlank {
-                                        if (botEntry == null) "/api/v1/bots/$botId/avatar" else ""
-                                    }
-                                if (avatarPath.isNotBlank()) {
-                                    runCatching { a.avatar(avatarPath) }
-                                        .getOrNull()
-                                        ?.let { bytes ->
-                                            android.graphics.BitmapFactory.decodeByteArray(
-                                                bytes,
-                                                0,
-                                                bytes.size,
-                                            )
+                        if (level < 2) {
+                            val botId = m.str("sender_bot_id")
+                            val userId = m.str("sender_user_id")
+                            val avatarPath =
+                                when {
+                                    botId.isNotBlank() -> {
+                                        val botEntry =
+                                            chat.items("bots").find { it.str("bot_id") == botId }
+                                        botEntry?.str("avatar_url").orEmpty().ifBlank {
+                                            if (botEntry == null) "/api/v1/bots/$botId/avatar"
+                                            else ""
                                         }
-                                } else null
-                            } else null
-                        if (botAvatar != null) builder.setLargeIcon(botAvatar)
-                        val posterUrl = imageUrl.ifBlank { m.str("image_url") }
-                        if (level == 0 && posterUrl.isNotBlank() && web(posterUrl)) {
-                            runCatching { linkMedia(posterUrl, true, true)?.image }
-                                .getOrNull()
-                                ?.let { bytes ->
-                                    android.graphics.BitmapFactory.decodeByteArray(
-                                        bytes,
-                                        0,
-                                        bytes.size,
-                                    )
+                                    }
+                                    userId.isNotBlank() ->
+                                        chat
+                                            .items("members")
+                                            .find { it.str("user_id") == userId }
+                                            ?.str("avatar_url")
+                                            .orEmpty()
+                                    else -> ""
                                 }
-                                ?.let { bmp ->
-                                    if (botAvatar == null) builder.setLargeIcon(bmp)
-                                    builder.setStyle(
-                                        Notification.BigPictureStyle()
-                                            .bigPicture(bmp)
-                                            .bigLargeIcon(null as android.graphics.Bitmap?)
-                                    )
+                            val avatarBitmap =
+                                avatarPath
+                                    .takeIf { it.isNotBlank() }
+                                    ?.let { path ->
+                                        runCatching { a.avatar(path) }
+                                            .getOrNull()
+                                            ?.let { bytes -> circleAvatar(bytes) }
+                                    } ?: monogramAvatar(sender)
+                            val mePerson =
+                                Person.Builder()
+                                    .setName(a.user.str("display_name").ifBlank { "Seika" })
+                                    .setKey(a.uid.ifBlank { a.key })
+                                    .build()
+                            val senderKey =
+                                when {
+                                    botId.isNotBlank() -> "bot:$botId"
+                                    userId.isNotBlank() -> "user:$userId"
+                                    else -> "sender:$sender"
                                 }
+                            val senderPerson =
+                                Person.Builder()
+                                    .setName(sender)
+                                    .setKey(senderKey)
+                                    .setIcon(Icon.createWithBitmap(avatarBitmap))
+                                    .build()
+                            val styledText: CharSequence =
+                                if (level == 0 && headerLine.isNotEmpty()) {
+                                    SpannableStringBuilder().apply {
+                                        append(headerLine)
+                                        setSpan(
+                                            StyleSpan(Typeface.BOLD),
+                                            0,
+                                            headerLine.length,
+                                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                                        )
+                                        append('\n')
+                                        append(bodyText)
+                                    }
+                                } else plainBody
+                            val style = Notification.MessagingStyle(mePerson)
+                            if (chat.str("kind") == "group") {
+                                style
+                                    .setGroupConversation(true)
+                                    .setConversationTitle(
+                                        chat.str("title").ifBlank { t("Group") }
+                                    )
+                            }
+                            val posterUrl = imageUrl.ifBlank { m.str("image_url") }
+                            if (level == 0 && posterUrl.isNotBlank() && web(posterUrl)) {
+                                val posterBytes =
+                                    runCatching { linkMedia(posterUrl, true, true)?.image }
+                                        .getOrNull()
+                                if (posterBytes != null) {
+                                    val saved = saveNotificationMedia(app, item, posterBytes)
+                                    if (saved != null) {
+                                        style.addMessage(
+                                            Notification.MessagingStyle.Message(
+                                                    headerLine.ifBlank { t("Attachment") },
+                                                    sentAt,
+                                                    senderPerson,
+                                                )
+                                                .setData(saved.second, saved.first)
+                                        )
+                                    }
+                                }
+                            }
+                            style.addMessage(
+                                Notification.MessagingStyle.Message(styledText, sentAt, senderPerson)
+                            )
+                            builder.setStyle(style)
                         }
                         val notifyTag =
                             when {
@@ -491,3 +553,162 @@ class Distributor : PushService() {
             ?.let { hub.alerts.register(it, "websocket", it.key) }
     }
 }
+
+internal fun formatNotificationText(
+    msgTitle: String,
+    localBody: String,
+    pushBody: String,
+    fallback: String,
+): Pair<String, String> {
+    val cleanTitle = msgTitle.trim()
+    val resolvedBody = localBody.trim().ifEmpty { pushBody.trim() }
+    if (resolvedBody.isNotEmpty()) {
+        return if (cleanTitle.isNotEmpty() && resolvedBody != cleanTitle) {
+            cleanTitle to resolvedBody
+        } else {
+            "" to resolvedBody
+        }
+    }
+    return "" to cleanTitle.ifEmpty { fallback }
+}
+
+internal fun detectImageMime(bytes: ByteArray): String =
+    when {
+        bytes.size >= 8 &&
+            bytes[0] == 0x89.toByte() &&
+            bytes[1] == 'P'.code.toByte() &&
+            bytes[2] == 'N'.code.toByte() &&
+            bytes[3] == 'G'.code.toByte() -> "image/png"
+        bytes.size >= 3 &&
+            bytes[0] == 0xFF.toByte() &&
+            bytes[1] == 0xD8.toByte() &&
+            bytes[2] == 0xFF.toByte() -> "image/jpeg"
+        bytes.size >= 12 &&
+            bytes[0] == 'R'.code.toByte() &&
+            bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte() &&
+            bytes[3] == 'F'.code.toByte() &&
+            bytes[8] == 'W'.code.toByte() &&
+            bytes[9] == 'E'.code.toByte() &&
+            bytes[10] == 'B'.code.toByte() &&
+            bytes[11] == 'P'.code.toByte() -> "image/webp"
+        bytes.size >= 6 &&
+            bytes[0] == 'G'.code.toByte() &&
+            bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte() -> "image/gif"
+        else -> "image/jpeg"
+    }
+
+private fun circleAvatar(bytes: ByteArray, size: Int = 192): Bitmap? =
+    runCatching {
+            val decoded =
+                ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) {
+                    decoder,
+                    info,
+                    _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val srcW = info.size.width.coerceAtLeast(1)
+                    val srcH = info.size.height.coerceAtLeast(1)
+                    val minSide = minOf(srcW, srcH)
+                    if (minSide > size) {
+                        val scale = size.toFloat() / minSide
+                        decoder.setTargetSize(
+                            (srcW * scale).toInt().coerceAtLeast(size),
+                            (srcH * scale).toInt().coerceAtLeast(size),
+                        )
+                    }
+                }
+            val side = minOf(decoded.width, decoded.height)
+            val cropped =
+                if (decoded.width != decoded.height) {
+                    Bitmap.createBitmap(
+                        decoded,
+                        (decoded.width - side) / 2,
+                        (decoded.height - side) / 2,
+                        side,
+                        side,
+                    )
+                } else decoded
+            val scaled =
+                if (cropped.width != size || cropped.height != size) {
+                    Bitmap.createScaledBitmap(cropped, size, size, true)
+                } else cropped
+            val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val paint =
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+                    .apply {
+                        shader = BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                    }
+            val r = size / 2f
+            canvas.drawCircle(r, r, r, paint)
+            if (scaled !== cropped) scaled.recycle()
+            if (cropped !== decoded) cropped.recycle()
+            decoded.recycle()
+            out
+        }
+        .getOrNull()
+
+private fun monogramAvatar(name: String, size: Int = 192): Bitmap {
+    val palette =
+        intArrayOf(
+            0xFF5C6BC0.toInt(),
+            0xFF26A69A.toInt(),
+            0xFF42A5F5.toInt(),
+            0xFF7E57C2.toInt(),
+            0xFF66BB6A.toInt(),
+            0xFFEC407A.toInt(),
+            0xFFFFA726.toInt(),
+        )
+    val bg = palette[Math.floorMod(name.hashCode(), palette.size)]
+    val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(out)
+    val r = size / 2f
+    val circlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bg }
+    canvas.drawCircle(r, r, r, circlePaint)
+    val letter = name.trim().take(1).uppercase().ifEmpty { "S" }
+    val textPaint =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = size * 0.44f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+    val baseline = r - (textPaint.descent() + textPaint.ascent()) / 2f
+    canvas.drawText(letter, r, baseline, textPaint)
+    return out
+}
+
+private fun saveNotificationMedia(
+    app: Context,
+    key: String,
+    bytes: ByteArray,
+): Pair<android.net.Uri, String>? =
+    runCatching {
+            val mime = detectImageMime(bytes)
+            val ext =
+                when (mime) {
+                    "image/png" -> "png"
+                    "image/webp" -> "webp"
+                    "image/gif" -> "gif"
+                    else -> "jpg"
+                }
+            val dir = File(app.cacheDir, "notify_media").apply { mkdirs() }
+            val safeKey = key.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "media" }
+            val file = File(dir, "$safeKey.$ext")
+            file.writeBytes(bytes)
+            dir.listFiles()
+                ?.sortedByDescending { it.lastModified() }
+                ?.drop(20)
+                ?.forEach { it.delete() }
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+            runCatching {
+                app.grantUriPermission(
+                    "com.android.systemui",
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            uri to mime
+        }
+        .getOrNull()

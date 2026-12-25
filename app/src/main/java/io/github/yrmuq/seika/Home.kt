@@ -30,7 +30,12 @@ import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.platform.LocalContext
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.size.Precision
+import coil3.size.Scale
 import java.net.URLEncoder
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -45,6 +50,28 @@ fun stamp(value: String) = runCatching {
 fun duration(n: Int) = "%d:%02d".format(n / 60, n % 60)
 
 @Composable
+fun AvatarImage(bytes: ByteArray, sizeDp: Int) {
+    val ctx = LocalContext.current
+    val px = with(LocalDensity.current) { sizeDp.dp.roundToPx().coerceAtLeast(32) }
+    val request =
+        remember(bytes, px) {
+            ImageRequest.Builder(ctx)
+                .data(bytes)
+                .size(px, px)
+                .scale(Scale.FILL)
+                .precision(Precision.EXACT)
+                .build()
+        }
+    AsyncImage(
+        model = request,
+        contentDescription = null,
+        modifier = Modifier.fillMaxSize(),
+        contentScale = ContentScale.Crop,
+        filterQuality = FilterQuality.High,
+    )
+}
+
+@Composable
 fun Avatar(a: Account, item: Obj?, title: String, size: Int) {
     val path = item?.str("avatar_url").orEmpty()
     val avatar by
@@ -57,8 +84,7 @@ fun Avatar(a: Account, item: Obj?, title: String, size: Int) {
             .background(MaterialTheme.colorScheme.secondaryContainer),
         contentAlignment = Alignment.Center,
     ) {
-        if (avatar != null)
-            AsyncImage(avatar, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        if (avatar != null) AvatarImage(avatar!!, size)
         else
             Text(
                 title.take(1).uppercase(),
@@ -610,8 +636,7 @@ private fun CreateBotPage(h: Hub, a: Account, back: () -> Unit) {
                     .background(MaterialTheme.colorScheme.secondaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
-                if (avatar != null)
-                    AsyncImage(avatar, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                if (avatar != null) AvatarImage(avatar!!, 56)
                 else
                     Text(
                         name.trim().ifEmpty { "B" }.take(1).uppercase(),

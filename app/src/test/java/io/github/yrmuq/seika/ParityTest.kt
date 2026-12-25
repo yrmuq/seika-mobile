@@ -244,4 +244,32 @@ class ParityTest {
         )
         assertEquals("••••••••", maskBoxText("a\n\nb"))
     }
+
+    @Test
+    fun notificationFormattingPreservesMultilineAndDetectsMime() {
+        assertEquals(
+            "Build #42" to "Line 1\nLine 2",
+            formatNotificationText("Build #42", "Line 1\nLine 2", "Line 1 Line 2", "Attachment"),
+        )
+        assertEquals(
+            "" to "Deploy OK",
+            formatNotificationText("Deploy OK", "", "", "Attachment"),
+        )
+        assertEquals(
+            "" to "Line 1\nLine 2",
+            formatNotificationText("", "", "Line 1\nLine 2", "Attachment"),
+        )
+        assertEquals(
+            "" to "Attachment",
+            formatNotificationText("", "", "", "Attachment"),
+        )
+        assertEquals(
+            "image/png",
+            detectImageMime(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)),
+        )
+        assertEquals(
+            "image/jpeg",
+            detectImageMime(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())),
+        )
+    }
 }
