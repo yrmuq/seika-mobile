@@ -1,7 +1,7 @@
 # Module Map
 
 - `app/src/main/java/io/github/yrmuq/seika/Main.kt` handles startup, navigation, permission requests, lifecycle and PiP.
-- `Home.kt`, `Conversation.kt`, `Preferences.kt` and `CallPage.kt` contain the Compose screens. `ChatActions.kt` implements the `tabs_height` pill search bar, reusable sliding `SegmentedPill`, pulsing bot fields, `ShareCard` message cards, multi-select action bar, mute clock, and chat action sync. `Stretch.kt` handles vertical edge pulls, top-pull search toggling, velocity-scaled fling bounce, and smooth scroll-to-bottom across scrollable lists.
+- `Home.kt`, `Conversation.kt`, `Preferences.kt`, `Emoji.kt` and `CallPage.kt` contain the Compose screens (`Emoji.kt` implements the `jemoji`-backed categorized RU/EN emoji picker with feline filtering). `ChatActions.kt` implements the `tabs_height` pill search bar, reusable sliding `SegmentedPill`, pulsing bot fields, `ShareCard` message cards, multi-select action bar, mute clock, and chat action sync. `Stretch.kt` handles vertical edge pulls, top-pull search toggling, velocity-scaled fling bounce, and smooth scroll-to-bottom across scrollable lists.
 - `Security.kt` implements PIN and biometric setup, unlock and delay selection. `Colors.kt` handles custom colors and Material You.
 - `History.kt` formats local dates for calls and last-seen status and renders call cards, `Profiles.kt` manages avatars, groups and bots, and `Links.kt` and `LinkMedia.kt` render Markdown + `[spoiler]` messages (with raw HTML escaped) and load external images.
 - `Camera.kt` processes local camera frames. `Cues.kt` plays call actions and `Wave.kt` decodes voice notes for the seek bar.

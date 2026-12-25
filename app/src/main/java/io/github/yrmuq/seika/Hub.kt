@@ -5,6 +5,8 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.runtime.*
+import androidx.emoji2.bundled.BundledEmojiCompatConfig
+import androidx.emoji2.text.EmojiCompat
 import androidx.lifecycle.ViewModel
 import androidx.room.Room
 import androidx.work.*
@@ -20,6 +22,11 @@ class Seika : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        runCatching {
+            EmojiCompat.init(
+                BundledEmojiCompatConfig(this).setUseAfterUpdatableSystemFonts(true)
+            )
+        }
         initLinkMediaCache(this)
         hub = Hub(this)
         hub.start()

@@ -282,4 +282,14 @@ class ParityTest {
         assertEquals(a, b)
         assertNotEquals(a, c)
     }
+
+    @Test
+    fun emojiCatalogLoadsSearchesAndFiltersFelines() {
+        val all = EmojiCatalog.load()
+        assertTrue(all.size > 1000)
+        assertTrue(all.none { it.emoji in setOf("🐱", "😺", "🦁", "🐯", "🐆") })
+        assertTrue(EmojiCatalog.search(all, "огонь").any { it.emoji == "🔥" })
+        assertTrue(EmojiCatalog.search(all, "елка").any { it.emoji == "🎄" })
+        assertTrue(EmojiCatalog.search(all, "rocket").any { it.emoji == "🚀" })
+    }
 }

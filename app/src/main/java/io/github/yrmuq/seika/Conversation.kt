@@ -21,10 +21,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
@@ -511,7 +513,14 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         LinearProgressIndicator({ rec.level.coerceIn(0f, 1f) })
                     }
                     if (rec.fixed) Tool(Icons.Default.Stop, "Stop") { rec.stop() }
-                } else
+                } else {
+                    var emojiPicker by remember { mutableStateOf(false) }
+                    if (emojiPicker) {
+                        EmojiPickerDialog(
+                            onSelect = { emoji -> d.change(d.text + emoji) },
+                            onDismiss = { emojiPicker = false },
+                        )
+                    }
                     OutlinedTextField(
                         d.text,
                         d::change,
@@ -521,7 +530,13 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         maxLines = 5,
                         shape = RoundedCornerShape(24.dp),
                         placeholder = { Text(t("Message")) },
+                        trailingIcon = {
+                            IconButton({ emojiPicker = true }, enabled = !d.busy) {
+                                Icon(Icons.Default.Mood, t("Emoji"))
+                            }
+                        },
                     )
+                }
                 Box(
                     Modifier.size(52.dp).pointerInput(d) {
                         awaitEachGesture {
@@ -648,8 +663,10 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
     val mine = m.str("sender_user_id") == a.uid
     val call = m.optJSONObject("call_history")
     var menu by remember { mutableStateOf(false) }
+    var tapPos by remember { mutableStateOf(Offset.Zero) }
     var confirm by remember { mutableStateOf(false) }
     var select by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
     val openUrl = LocalUriHandler.current
     val text =
@@ -695,9 +712,18 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                 .let { if (hasButtons) it.width(IntrinsicSize.Max) else it },
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
+            Box(if (hasButtons) Modifier.fillMaxWidth() else Modifier) {
             Surface(
                 (if (hasButtons) Modifier.fillMaxWidth() else Modifier)
-                    .combinedClickable(onClick = {}, onLongClick = { menu = true }),
+                    .pointerInput(m.id) {
+                        detectTapGestures(
+                            onLongPress = { pos ->
+                                tapPos = pos
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                menu = true
+                            }
+                        )
+                    },
                 shape = bubbleShape,
                 color =
                     if (mine) MaterialTheme.colorScheme.primaryContainer
@@ -849,6 +875,9 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                         Text(t("edited"), fontSize = s.metric("time").sp)
                     Text(stamp(m.str("created_at")), fontSize = s.metric("time").sp)
                 }
+            }
+        }
+            Box(Modifier.offset { IntOffset(tapPos.x.roundToInt(), tapPos.y.roundToInt()) }) {
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem(
                         text = { Text(t("Reply")) },

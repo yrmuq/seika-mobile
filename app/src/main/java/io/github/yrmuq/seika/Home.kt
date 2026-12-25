@@ -429,40 +429,62 @@ private fun ChatRow(
                 chat.optJSONObject("last_call_history")?.let {
                     if (it.optBoolean("active")) t("Call started")
                     else historyLabel(it, a.uid, group)
-                } ?: plainPreview(chat.str("last_message_preview"), t("Spoiler")),
+                }
+                    ?: plainPreview(chat.str("last_message_preview"), t("Spoiler"), t("Hidden"))
+                        .trimStart { it == ' ' || it == '\t' },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = s.metric("preview").sp,
                 maxLines = s.number("preview_lines", 1).coerceIn(1, 4),
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Column(horizontalAlignment = Alignment.End) {
-            if (
-                chat.str("active_call_id").isNotEmpty() ||
-                    chat.optJSONObject("last_call_history")?.optBoolean("active") == true
-            )
-                Icon(Icons.Default.Call, t("Call"), tint = Green)
-            else {
-                val hist = chat.optJSONObject("last_call_history")
-                if (
-                    hist != null &&
-                        !hist.optBoolean("answered") &&
-                        !group &&
-                        hist.str("initiator") != a.uid
-                )
+        val activeCall =
+            chat.str("active_call_id").isNotEmpty() ||
+                chat.optJSONObject("last_call_history")?.optBoolean("active") == true
+        val hist = chat.optJSONObject("last_call_history")
+        val missedCall =
+            !activeCall &&
+                hist != null &&
+                !hist.optBoolean("answered") &&
+                !group &&
+                hist.str("initiator") != a.uid
+        val unreadCount = chat.optInt("unread_count")
+        val manualUnread = chat.optBoolean("manual_unread")
+        if (activeCall || missedCall || unreadCount > 0 || manualUnread) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (activeCall) Icon(Icons.Default.Call, t("Call"), tint = Green)
+                else if (missedCall)
                     Icon(
                         Icons.Default.CallMissed,
                         t("Missed call"),
                         tint = Red,
                         modifier = Modifier.size(18.dp),
                     )
-                Text(stamp(chat.str("last_message_at")), fontSize = s.metric("time").sp)
+                if (unreadCount > 0)
+                    Box(
+                        Modifier.defaultMinSize(minWidth = 26.dp, minHeight = 26.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            unreadCount.toString(),
+                            fontSize = s.metric("badge").sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    }
+                else if (manualUnread)
+                    Box(
+                        Modifier.size(13.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
             }
-            if (chat.optInt("unread_count") > 0)
-                Badge {
-                    Text(chat.optInt("unread_count").toString(), fontSize = s.metric("badge").sp)
-                }
-            else if (chat.optBoolean("manual_unread")) Badge(Modifier.size(10.dp))
         }
     }
 }

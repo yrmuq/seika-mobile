@@ -77,7 +77,7 @@ val defaults =
         "action" to 14,
         "tab" to 14,
         "section" to 13,
-        "badge" to 12,
+        "badge" to 14,
         "pin_digit" to 26,
         "author" to 13,
         "filename" to 14,
