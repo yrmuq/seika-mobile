@@ -309,6 +309,13 @@ fun Preferences(h: Hub, a: Account, close: () -> Unit) {
                             ) {
                                 s[a.key + ".privacy"] = it
                             }
+                            Choice(
+                                "Notification style",
+                                s["notification_style"].ifBlank { "a" },
+                                linkedMapOf("a" to "Style A", "b" to "Style B"),
+                            ) {
+                                s["notification_style"] = it
+                            }
                             TextButton({
                                 ctx.startActivity(
                                     Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS)

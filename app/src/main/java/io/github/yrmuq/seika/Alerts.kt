@@ -9,9 +9,6 @@ import android.graphics.drawable.Icon
 import android.media.*
 import android.os.IBinder
 import android.provider.Settings
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.style.StyleSpan
 import androidx.core.content.FileProvider
 import java.io.File
 import java.nio.ByteBuffer
@@ -188,20 +185,27 @@ class Alerts(val h: Hub) {
                             return@launch
                         channels()
                         val level = h.config.number(a.key + ".privacy", 0)
+                        val styleMode = h.config["notification_style"].ifBlank { "a" }
                         val sender = m.str("sender_name").ifBlank { "Seika" }
                         val msgTitle = m.str("title").trim()
                         val localBody = plainPreview(m.str("body"), t("Spoiler"), t("Hidden"))
                         val (headerLine, bodyText) =
                             formatNotificationText(msgTitle, localBody, pushBody, t("Attachment"))
-                        val plainBody =
-                            if (level == 0) {
-                                if (headerLine.isNotEmpty()) "$headerLine\n$bodyText" else bodyText
-                            } else t("New message")
+                        val isGroup = chat.str("kind") == "group"
+                        val groupName = chat.str("title").ifBlank { t("Group") }
+                        val displayBody = if (level == 0) bodyText else t("New message")
+                        val collapsedBody =
+                            if (level == 0) collapseNotificationLine(bodyText)
+                            else t("New message")
                         val contentTitle =
-                            if (level < 2) {
-                                if (level == 0 && headerLine.isNotEmpty()) "$sender: $headerLine"
-                                else sender
-                            } else "Seika"
+                            when {
+                                level >= 2 -> "Seika"
+                                isGroup && level == 0 && headerLine.isNotEmpty() ->
+                                    "$groupName · $sender: $headerLine"
+                                isGroup -> "$groupName · $sender"
+                                level == 0 && headerLine.isNotEmpty() -> "$sender: $headerLine"
+                                else -> sender
+                            }
                         val sentAt =
                             runCatching { Instant.parse(m.str("created_at")).toEpochMilli() }
                                 .getOrElse { System.currentTimeMillis() }
@@ -209,7 +213,7 @@ class Alerts(val h: Hub) {
                             Notification.Builder(app, if (critical) "critical" else "messages")
                                 .setSmallIcon(R.drawable.status)
                                 .setContentTitle(contentTitle)
-                                .setContentText(plainBody)
+                                .setContentText(collapsedBody)
                                 .setWhen(sentAt)
                                 .setShowWhen(true)
                                 .setAutoCancel(true)
@@ -249,73 +253,109 @@ class Alerts(val h: Hub) {
                                         AvatarCache.loadBytes(app, a, path)
                                             ?.let { bytes -> circleAvatar(bytes) }
                                     } ?: monogramAvatar(sender)
-                            val mePerson =
-                                Person.Builder()
-                                    .setName(a.user.str("display_name").ifBlank { "Seika" })
-                                    .setKey(a.uid.ifBlank { a.key })
-                                    .build()
-                            val senderKey =
-                                when {
-                                    botId.isNotBlank() -> "bot:$botId"
-                                    userId.isNotBlank() -> "user:$userId"
-                                    else -> "sender:$sender"
-                                }
-                            val senderPerson =
-                                Person.Builder()
-                                    .setName(sender)
-                                    .setKey(senderKey)
-                                    .setIcon(Icon.createWithBitmap(avatarBitmap))
-                                    .build()
-                            val styledText: CharSequence =
-                                if (level == 0 && headerLine.isNotEmpty()) {
-                                    SpannableStringBuilder().apply {
-                                        append(headerLine)
-                                        setSpan(
-                                            StyleSpan(Typeface.BOLD),
-                                            0,
-                                            headerLine.length,
-                                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                                        )
-                                        append('\n')
-                                        append(bodyText)
+                            val mediaBytes: ByteArray? =
+                                if (level == 0) {
+                                    val imageFileId = m.str("image_file")
+                                    val imageAttId =
+                                        m.items("attachments")
+                                            .firstOrNull { isImageAttachment(it) }
+                                            ?.id
+                                            .orEmpty()
+                                    val posterUrl = imageUrl.ifBlank { m.str("image_url") }
+                                    when {
+                                        imageFileId.isNotBlank() ->
+                                            runCatching { a.file(app, imageFileId).readBytes() }
+                                                .getOrNull()
+                                        imageAttId.isNotBlank() ->
+                                            runCatching { a.file(app, imageAttId).readBytes() }
+                                                .getOrNull()
+                                        posterUrl.isNotBlank() && web(posterUrl) ->
+                                            runCatching { linkMedia(posterUrl, true, true)?.image }
+                                                .getOrNull()
+                                        else -> null
                                     }
-                                } else plainBody
-                            val style = Notification.MessagingStyle(mePerson)
-                            if (chat.str("kind") == "group") {
-                                style
-                                    .setGroupConversation(true)
-                                    .setConversationTitle(
-                                        chat.str("title").ifBlank { t("Group") }
-                                    )
-                            }
-                            val posterUrl = imageUrl.ifBlank { m.str("image_url") }
-                            if (level == 0 && posterUrl.isNotBlank() && web(posterUrl)) {
-                                val posterBytes =
-                                    runCatching { linkMedia(posterUrl, true, true)?.image }
-                                        .getOrNull()
-                                if (posterBytes != null) {
-                                    val saved = saveNotificationMedia(app, item, posterBytes)
-                                    if (saved != null) {
+                                } else null
+                            if (styleMode == "b") {
+                                val mePerson =
+                                    Person.Builder()
+                                        .setName(a.user.str("display_name").ifBlank { "Seika" })
+                                        .setKey(a.uid.ifBlank { a.key })
+                                        .build()
+                                val senderKey =
+                                    when {
+                                        botId.isNotBlank() -> "bot:$botId"
+                                        userId.isNotBlank() -> "user:$userId"
+                                        else -> "sender:$sender"
+                                    }
+                                val senderLabel =
+                                    if (level == 0 && headerLine.isNotEmpty())
+                                        "$sender: $headerLine"
+                                    else sender
+                                val senderPerson =
+                                    Person.Builder()
+                                        .setName(senderLabel)
+                                        .setKey(senderKey)
+                                        .setIcon(Icon.createWithBitmap(avatarBitmap))
+                                        .build()
+                                val style = Notification.MessagingStyle(mePerson)
+                                if (isGroup) {
+                                    style
+                                        .setGroupConversation(true)
+                                        .setConversationTitle(groupName)
+                                }
+                                val saved =
+                                    mediaBytes?.let { saveNotificationMedia(app, item, it) }
+                                if (saved != null) {
+                                    if (displayBody.isNotBlank()) {
                                         style.addMessage(
                                             Notification.MessagingStyle.Message(
-                                                    headerLine.ifBlank { t("Attachment") },
-                                                    sentAt,
-                                                    senderPerson,
-                                                )
-                                                .setData(saved.second, saved.first)
+                                                displayBody,
+                                                sentAt,
+                                                senderPerson,
+                                            )
                                         )
                                     }
+                                    style.addMessage(
+                                        Notification.MessagingStyle.Message(
+                                                collapsedBody.ifBlank { t("Attachment") },
+                                                sentAt,
+                                                senderPerson,
+                                            )
+                                            .setData(saved.second, saved.first)
+                                    )
+                                } else {
+                                    style.addMessage(
+                                        Notification.MessagingStyle.Message(
+                                            displayBody,
+                                            sentAt,
+                                            senderPerson,
+                                        )
+                                    )
+                                }
+                                builder.setStyle(style)
+                            } else {
+                                builder.setLargeIcon(avatarBitmap)
+                                val pictureBmp = mediaBytes?.let { decodeNotificationPicture(it) }
+                                if (pictureBmp != null) {
+                                    builder.setStyle(
+                                        Notification.BigPictureStyle()
+                                            .bigPicture(pictureBmp)
+                                            .setBigContentTitle(contentTitle)
+                                            .setSummaryText(collapsedBody)
+                                    )
+                                } else {
+                                    builder.setStyle(
+                                        Notification.BigTextStyle()
+                                            .setBigContentTitle(contentTitle)
+                                            .bigText(displayBody)
+                                    )
                                 }
                             }
-                            style.addMessage(
-                                Notification.MessagingStyle.Message(styledText, sentAt, senderPerson)
-                            )
-                            builder.setStyle(style)
                         }
                         val notifyTag =
                             when {
                                 collapse.isNotBlank() -> a.key + ":" + id + ":" + collapse
-                                chat.str("kind") == "group" -> a.key + id
+                                isGroup -> a.key + id
                                 else -> a.key + ":msg:" + item
                             }
                         nm.notify(notifyTag, 2, builder.build())
@@ -570,6 +610,36 @@ internal fun formatNotificationText(
     }
     return "" to cleanTitle.ifEmpty { fallback }
 }
+
+internal fun collapseNotificationLine(text: String): String =
+    text.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
+
+internal fun isImageAttachment(att: Obj): Boolean {
+    if (att.str("content_type").startsWith("image/", true)) return true
+    val ext = att.str("filename").substringAfterLast('.', "").lowercase()
+    return ext in setOf("png", "jpg", "jpeg", "webp", "gif", "avif", "heic")
+}
+
+private fun decodeNotificationPicture(bytes: ByteArray, maxDim: Int = 1024): Bitmap? =
+    runCatching {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) {
+                decoder,
+                info,
+                _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val w = info.size.width.coerceAtLeast(1)
+                val h = info.size.height.coerceAtLeast(1)
+                val longest = maxOf(w, h)
+                if (longest > maxDim) {
+                    val scale = maxDim.toFloat() / longest
+                    decoder.setTargetSize(
+                        (w * scale).toInt().coerceAtLeast(1),
+                        (h * scale).toInt().coerceAtLeast(1),
+                    )
+                }
+            }
+        }
+        .getOrNull()
 
 internal fun detectImageMime(bytes: ByteArray): String =
     when {

@@ -271,6 +271,10 @@ class ParityTest {
             "image/jpeg",
             detectImageMime(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())),
         )
+        assertEquals("Line 1 Line 2 Line 3", collapseNotificationLine("Line 1\n\n  Line 2 \nLine 3"))
+        assertTrue(isImageAttachment(json("filename" to "photo.webp")))
+        assertTrue(isImageAttachment(json("filename" to "blob", "content_type" to "image/png")))
+        assertFalse(isImageAttachment(json("filename" to "report.pdf", "content_type" to "application/pdf")))
     }
 
     @Test
