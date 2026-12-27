@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.luminance
 
@@ -50,7 +51,9 @@ internal fun Modifier.conversationBackdrop(scheme: ColorScheme) = drawWithCache 
         drawRect(scheme.background)
         drawRect(top)
         drawRect(bottom)
-        drawPath(lines, fade, style = stroke)
-        rotate(180f) { drawPath(lines, fade, style = stroke) }
+        clipRect {
+            drawPath(lines, fade, style = stroke)
+            rotate(180f) { drawPath(lines, fade, style = stroke) }
+        }
     }
 }
