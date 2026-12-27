@@ -49,6 +49,7 @@ class Draft(val h: Hub, val a: Account, val chat: String) {
     var text by mutableStateOf("")
     var reply by mutableStateOf("")
     var edit by mutableStateOf("")
+    private var editVersion: String? = null
     var files by mutableStateOf(listOf<Obj>())
     var shares by mutableStateOf(listOf<Obj>())
     var loaded by mutableStateOf(false)
@@ -65,6 +66,7 @@ class Draft(val h: Hub, val a: Account, val chat: String) {
         set(message)
         original = before
         edit = message.id
+        editVersion = message.str("edited_at")
         save()
     }
 
@@ -75,6 +77,7 @@ class Draft(val h: Hub, val a: Account, val chat: String) {
             "original" to original,
             "body" to text,
             "edit" to edit,
+            "edit_version" to editVersion,
             "reply" to reply,
             "attachments" to JSONArray(files),
             "shares" to JSONArray(shares),
@@ -90,6 +93,7 @@ class Draft(val h: Hub, val a: Account, val chat: String) {
         text = obj.str("body").ifBlank { obj.str("content") }
         reply = obj.str("reply").ifBlank { obj.str("reply_to") }
         edit = obj.str("edit")
+        editVersion = obj.str("edit_version").takeIf { obj.has("edit_version") }
         files = obj.items("attachments")
         shares = obj.items("shares")
     }
@@ -297,6 +301,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
         }
     }
     val ready = messages.isNotEmpty()
+    val restoring = current && h.restoreThrough != null
     val newest = messages.lastOrNull()?.id
     // Capture the position before the new row moves the previous first item.
     val following = remember(newest) { !list.isScrollInProgress && !list.canScrollBackward }
@@ -304,12 +309,20 @@ fun Conversation(h: Hub, a: Account, id: String) {
         if (current && !search && ready && following && !list.isScrollInProgress && s[slot].isBlank())
             list.scrollToItem(0)
     }
-    LaunchedEffect(slot, current, ready, search) {
+    LaunchedEffect(slot, current, ready, search, restoring) {
         if (!current || !ready || search) return@LaunchedEffect
+        if (restoring) {
+            // An explicit gesture on cached rows takes precedence over a delayed restore.
+            snapshotFlow { list.isScrollInProgress }.first { it }
+            if (h.active === a && h.selected == id) h.restoreThrough = null
+            return@LaunchedEffect
+        }
         val saved = s[slot]
         val key = saved.substringBefore(':')
-        val index = if (key.isEmpty()) 0 else filtered.indexOfFirst { it.id == key }
-        val offset = saved.substringAfter(':', "").toIntOrNull()?.coerceAtLeast(0) ?: 0
+        val index = if (key.isEmpty()) 0 else filtered.indexOfFirst { it.id <= key }
+        val offset = if (filtered.getOrNull(index)?.id == key)
+            saved.substringAfter(':', "").toIntOrNull()?.coerceAtLeast(0) ?: 0
+        else 0
         if (index >= 0 && !list.isScrollInProgress && (index > 0 || offset > 0 || list.canScrollBackward))
             list.scrollToItem(index, offset)
         snapshotFlow {
@@ -345,8 +358,8 @@ fun Conversation(h: Hub, a: Account, id: String) {
             }
             .collect { if (it) earlier() }
     }
-    LaunchedEffect(h.visible, current, newest, search) {
-        if (h.visible && current && !search)
+    LaunchedEffect(h.visible, current, newest, search, restoring) {
+        if (h.visible && current && !search && !restoring)
             snapshotFlow { list.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? String }
                 .filterNotNull()
                 .debounce(250)
@@ -364,7 +377,11 @@ fun Conversation(h: Hub, a: Account, id: String) {
             ) {
                 items(filtered, key = { it.id }) { msg -> Bubble(h, a, msg, d) }
                 if (current && h.hasOlder && !search)
-                    item { TextButton({ earlier() }) { Text(t("Earlier messages")) } }
+                    item {
+                        TextButton({ earlier() }, enabled = !h.loadingOlder) {
+                            Text(t("Earlier messages"))
+                        }
+                    }
             }
             val showLatest by remember(list) { derivedStateOf { list.canScrollBackward } }
             if (showLatest)
@@ -398,7 +415,10 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         body
                             .str("failure")
                             .takeIf { failed && it.isNotBlank() }
-                            ?.let { " ($it)" }
+                            ?.let {
+                                if (it == "review-edit") " · " + t("Check the latest message before retrying this edit")
+                                else " ($it)"
+                            }
                             .orEmpty()
                     Text(
                         t("Message pending") + " · " + pending.size + failureLabel,

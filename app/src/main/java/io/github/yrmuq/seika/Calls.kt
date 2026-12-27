@@ -34,7 +34,10 @@ class Calls(val hub: Hub) {
     var room by mutableStateOf<Room?>(null)
     var participants by mutableStateOf(listOf<Participant>())
     var revision by mutableIntStateOf(0)
-    var muted by mutableStateOf(false)
+    private val micLock = Mutex()
+    private var micState by mutableStateOf(MicState())
+    private var micReady = false
+    val muted get() = micState.muted
     var camera by mutableStateOf(false)
     var sharing by mutableStateOf(false)
     var minimized by mutableStateOf(false)
@@ -197,9 +200,7 @@ class Calls(val hub: Hub) {
                             }
                         }
                     }
-                withTimeoutOrNull(40000) {
-                    r.connect(url, details.getString("livekit_token"))
-                } ?: throw java.net.SocketTimeoutException()
+                callTimeout(40000) { r.connect(url, details.getString("livekit_token")) }
                 checkNotNull(r.e2eeManager).dataChannelEncryptionEnabled = true
                 val name = incoming?.name ?: hub.chat?.title(a.uid) ?: "Seika"
                 phone = hub.task {
@@ -219,7 +220,7 @@ class Calls(val hub: Hub) {
                         onSetInactive = {},
                     ) {
                         if (room !== r) {
-                            disconnect(DisconnectCause(DisconnectCause.LOCAL))
+                            launch { disconnect(DisconnectCause(DisconnectCause.LOCAL)) }
                             return@addCall
                         }
                         control = this
@@ -229,14 +230,14 @@ class Calls(val hub: Hub) {
                         }
                         launch { availableEndpoints.collect { if (room === r) endpoints = it } }
                         launch { currentCallEndpoint.collect { if (room === r) route = it } }
-                        launch { isMuted.collect { if (room === r && it != muted) mic(!it) } }
+                        launch {
+                            isMuted.collect { system ->
+                                if (room === r) hub.task { applyMic(connectedId, system = system) }
+                            }
+                        }
                     }
                 }
-                val micReady = withTimeoutOrNull(15000) {
-                    r.localParticipant.setMicrophoneEnabled(true)
-                } ?: throw java.net.SocketTimeoutException()
-                check(micReady)
-                audio()
+                callTimeout(15000) { applyMic(connectedId, initial = true) }
                 val confirm = "chats/$id/call/connected?connection=$connectedId"
                 confirmCall { a.post(confirm) }
                 check(r.state != Room.State.DISCONNECTED)
@@ -340,13 +341,29 @@ class Calls(val hub: Hub) {
         subscribe()
     }
 
-    fun mic(enabled: Boolean) = hub.task {
-        val r = room ?: return@task
-        if (r.localParticipant.setMicrophoneEnabled(enabled) && room === r) {
-            if (muted == enabled) hub.cue(if (enabled) Cue.Unmuted else Cue.Muted)
-            muted = !enabled
-            announce()
+    fun mic(enabled: Boolean) = hub.task { applyMic(connection, local = !enabled) }
+
+    private suspend fun applyMic(
+        id: String,
+        local: Boolean? = null,
+        system: Boolean? = null,
+        initial: Boolean = false,
+    ) = micLock.withLock {
+        if (connection != id || owner == null) return@withLock
+        val next = MicState(local ?: micState.local, system ?: micState.system)
+        val changed = muted != next.muted
+        if (initial || (micReady && changed)) {
+            val r = room ?: return@withLock
+            val ok = r.localParticipant.setMicrophoneEnabled(!next.muted)
+            if (room !== r) return@withLock
+            check(ok)
+            micReady = true
             audio()
+        }
+        micState = next
+        if (changed) {
+            hub.cue(if (muted) Cue.Muted else Cue.Unmuted)
+            announce()
         }
     }
 
@@ -499,7 +516,8 @@ class Calls(val hub: Hub) {
         streamVolumes.clear()
         hidden.clear()
         camera = false
-        muted = false
+        micReady = false
+        micState = MicState()
         sharing = false
         restoreCamera = false
         hub.background()

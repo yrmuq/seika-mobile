@@ -47,6 +47,8 @@ Tap the monitor with a speaker beside Stop or Hide | Adjust only that participan
 Tap the About logo five times | Show or hide Dev settings.
 Tap your avatar | Switch or add an account.
 
+If a connection drops while editing and the message has since changed, review the latest text. Use **Retry sending** on that edit to apply it or cancel the pending edit to keep the current version.
+
 Choose a 4, 6 or 8 digit PIN under **Settings → Security**. Enabling fingerprint unlock requires a PIN for fallback. Incoming calls remain accessible while chats are locked.
 
 If your server domain resolves to a private address at home, choose **Allow local network access** at sign-in or under **Settings → General** on Android 17 and later. Keep using the same HTTPS domain. After a denial, open **Manage app permissions** to grant access. Seika reconnects when the network changes.

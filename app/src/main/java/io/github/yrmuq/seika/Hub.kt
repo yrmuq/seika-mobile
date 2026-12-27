@@ -58,6 +58,9 @@ class Hub(val app: Application) {
     var ownBots by mutableStateOf(emptyList<Obj>())
     var selected by mutableStateOf("")
     var hasOlder by mutableStateOf(false)
+    var loadingOlder by mutableStateOf(false)
+        private set
+    var restoreThrough by mutableStateOf<String?>(null)
     var votesRevision by mutableIntStateOf(0)
     var messages by mutableStateOf(emptyList<Obj>())
     var incoming by mutableStateOf<Incoming?>(null)
@@ -181,8 +184,8 @@ class Hub(val app: Application) {
         recorder.stop(true)
         disconnect(a)
         runCatching { a.request("push/device?installation_id=${a.key}", "DELETE") }
-        runCatching { a.post("auth/logout", json("refresh_token" to a.data.str("refresh_token"))) }
-        a.sending.withLock { a.forget() }
+        val token = a.sending.withLock { a.forget() }
+        if (token != null) runCatching { a.post("auth/logout", json("refresh_token" to token)) }
         alerts.clearAccount(a)
         accounts = accounts - a
         choose(accounts.firstOrNull())
@@ -202,6 +205,8 @@ class Hub(val app: Application) {
         syncPending = false
         olderPending = false
         hasOlder = false
+        loadingOlder = false
+        restoreThrough = null
         selected = id
         messages = emptyList()
         lastRead = ""
@@ -214,6 +219,9 @@ class Hub(val app: Application) {
         syncJob = task {
             val cached = cachedRows(a, "history/$id")
             if (generation == historyGeneration && selected == id && active === a) {
+                val saved = config[a.key + ".position." + id].substringBefore(':')
+                val oldest = cached?.firstOrNull()?.id
+                restoreThrough = saved.takeIf { it.isNotBlank() && (oldest == null || it < oldest) }
                 if (cached != null) messages = cached
                 syncJob = null
                 sync()
@@ -276,7 +284,7 @@ class Hub(val app: Application) {
             return
         }
         val a = active ?: return
-        if (older && (!hasOlder || messages.isEmpty())) return
+        if (older && (!hasOlder || messages.isEmpty() || loadingOlder)) return
         if (syncJob?.isActive == true) {
             if (older) olderPending = true else syncPending = true
             return
@@ -284,16 +292,19 @@ class Hub(val app: Application) {
         val generation = historyGeneration
         if (older) olderPending = false else syncPending = false
         val previous = messages
+        val target = restoreThrough
+        loadingOlder = older
         syncJob = task {
             try {
                 val result = withContext(Dispatchers.Default) {
-                    historyWindow(previous, older) { before ->
+                    historyWindow(previous, older, target) { before ->
                         a.list("chats/$chat/messages?limit=101" + (before?.let { "&before=$it" } ?: ""))
                     }
                 }
                 if (generation != historyGeneration || selected != chat || active !== a) return@task
                 hasOlder = result.second
                 messages = result.first
+                restoreThrough = null
                 if (!hasOlder) olderPending = false
                 val cache = withContext(Dispatchers.Default) { JSONArray(result.first.takeLast(250)).toString() }
                 if (generation == historyGeneration && selected == chat && active === a)
@@ -302,6 +313,7 @@ class Hub(val app: Application) {
                 // A reconnect may have requested a second sync while the first one was failing.
                 if (generation == historyGeneration && selected == chat && active === a) {
                     syncJob = null
+                    loadingOlder = false
                     if (olderPending && hasOlder) sync(true) else if (syncPending) sync()
                 }
             }
@@ -386,7 +398,7 @@ class Hub(val app: Application) {
                     )
                     .build(),
             )
-        if (visible && connected[a.key] != null) requestFlush(a)
+        if (visible) requestFlush(a)
     }
 
     fun discard(a: Account, row: Local) = task {
@@ -404,8 +416,7 @@ class Hub(val app: Application) {
         }
     }
 
-    // WorkManager may keep waiting for a validated Internet connection on a LAN. A live
-    // socket is sufficient to try immediately. The worker and this path share a.sending.
+    // Direct HTTPS can work on a LAN while WorkManager still waits for validated Internet.
     private fun requestFlush(a: Account) {
         if (a.removed || a.signingOut) return
         if (!draining.add(a)) {
@@ -437,9 +448,10 @@ class Hub(val app: Application) {
                 if (a.removed || a.signingOut) return
                 val draft = Obj(db.get(a.key, row.slot) ?: return@withLock)
                 if (only == null && !retry && draft.has("failure")) return@withLock
+                if (draft.str("failure") == "review-edit" && only == null) return@withLock
                 draft.remove("failure")
                 try {
-                    deliver(a, row, draft)
+                    deliver(a, row, draft, manual = only != null)
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     val failure = permanentFailure(e) ?: throw e
@@ -453,7 +465,7 @@ class Hub(val app: Application) {
         }
     }
 
-    private suspend fun deliver(a: Account, row: Local, draft: Obj) {
+    private suspend fun deliver(a: Account, row: Local, draft: Obj, manual: Boolean) {
         val chat = draft.getString("chat")
         val files = draft.items("attachments")
         val ids = files.map { f ->
@@ -488,7 +500,24 @@ class Hub(val app: Application) {
                         .ifBlank { draft.optString("reply_to") }
                         .takeIf { it.isNotBlank() },
             )
-        a.request(route, if (edit.isBlank()) "POST" else "PATCH", body)
+        if (edit.isBlank()) {
+            a.request(route, "POST", body)
+        } else {
+            // A PATCH may have committed even if the response was lost. Check before replay.
+            val remote = if (!manual && draft.optBoolean("attempted"))
+                a.list("chats/$chat/messages?id=$edit").singleOrNull()
+            else null
+            val status = editRetry(draft, body, remote, manual)
+            if (status == EditRetry.Review) {
+                db.put(row.copy(value = draft.put("failure", "review-edit").toString()))
+                error = "[SEIKA-MOB-1004] " + t("Check the latest message before retrying this edit")
+                return
+            }
+            if (status == EditRetry.Send) {
+                db.put(row.copy(value = draft.put("attempted", true).toString()))
+                a.request(route, "PATCH", body)
+            }
+        }
         db.delete(a.key, row.slot)
         files.map { it.str("local") }.filter { it.isNotBlank() }.forEach { File(it).delete() }
         withContext(Dispatchers.Main) {
@@ -547,7 +576,14 @@ class Hub(val app: Application) {
         jobs[a.key] = scope.launch {
             var wait = 1000L
             while (isActive && !a.removed && !a.signingOut) {
-                runCatching { a.prepareSocket() }
+                try {
+                    a.prepareSocket()
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    delay(wait)
+                    wait = (wait * 2).coerceAtMost(60000)
+                    continue
+                }
                 ensureActive()
                 if (a.removed || a.signingOut) break
                 val done = CompletableDeferred<Int>()
@@ -687,9 +723,11 @@ internal fun receiptId(slot: String): String {
 internal suspend fun historyWindow(
     previous: List<Obj>,
     older: Boolean,
+    restoreThrough: String? = null,
     page: suspend (String?) -> List<Obj>,
 ): Pair<List<Obj>, Boolean> {
-    val boundary = previous.firstOrNull()?.id
+    val oldest = previous.firstOrNull()?.id
+    val boundary = if (older) oldest else listOfNotNull(oldest, restoreThrough).minOrNull()
     var before = if (older) boundary else null
     val pages = ArrayDeque<List<Obj>>()
     if (older) pages.addFirst(previous)
@@ -700,10 +738,15 @@ internal suspend fun historyWindow(
         val batch = window.takeLast(100)
         val first = batch.firstOrNull()?.id
         check(before == null || first == null || first < before)
-        pages.addFirst(batch)
         if (older || !more || boundary == null || first == null || first <= boundary) {
-            return pages.flatten().distinctBy { it.id } to more
+            // A refresh crossing the boundary by one row must not append a whole older page.
+            val kept = if (!older && restoreThrough == null && boundary != null && pages.isNotEmpty())
+                batch.dropWhile { it.id < boundary }
+            else batch
+            pages.addFirst(kept)
+            return pages.flatten().distinctBy { it.id } to (more || kept.size < batch.size)
         }
+        pages.addFirst(batch)
         before = first
     }
 }
@@ -717,6 +760,22 @@ private fun serverErrorCode(e: retrofit2.HttpException): String? =
         Obj(raw).optString("code").takeIf { it.matches(Regex("SEIKA-SRV-\\d+")) }
     }
         .getOrNull()
+
+internal enum class EditRetry { Send, Delivered, Review }
+
+internal fun editRetry(draft: Obj, body: Obj, remote: Obj?, manual: Boolean): EditRetry {
+    if (manual || !draft.optBoolean("attempted")) return EditRetry.Send
+    if (remote == null || remote.id != draft.str("edit")) return EditRetry.Review
+    val ids = body.getJSONArray("attachments")
+    val matches = remote.str("body") == body.str("body") &&
+        remote.items("attachments").map { it.id } == List(ids.length()) { ids.getString(it) } &&
+        remote.items("shares").map { it.str("kind") to it.id } ==
+            body.items("shares").map { it.str("kind") to it.id }
+    if (matches) return EditRetry.Delivered
+    if (draft.has("edit_version") && remote.str("edited_at") == draft.str("edit_version"))
+        return EditRetry.Send
+    return EditRetry.Review
+}
 
 internal fun isRetryable(e: Exception): Boolean =
     when (e) {

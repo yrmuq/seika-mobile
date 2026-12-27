@@ -4,8 +4,8 @@
 
 - Restore the previous composer after editing. Keep the same UUIDv7 for each retry, re-upload staged files after the server’s seven-day retention window and cancel queued sends when deleting a chat.
 - On Android 17 or newer, offer local network access at sign-in and in General. Request it only on a tap, keep the HTTPS host and certificate checks, and reconnect on grant or network handover. Ignore stale socket callbacks and finish persisting any rotated credentials.
-- Fetch older messages once per boundary within ten rows of the end. Preserve the visible message and offset, keep manual retry available, and leave vertical gestures to the list even over voice notes.
-- Strip a terminal `/rtc` before connecting to LiveKit. Retry only transient attendance failures once with the same connection ID and scope cleanup to the original connection.
+- Fetch older messages once per boundary within ten rows of the end. Restore the visible message and offset beyond the 250-row cache before marking messages read, keep manual retry available, and leave vertical gestures to the list even over voice notes.
+- Strip a terminal `/rtc` before connecting to LiveKit. Retry only transient attendance failures once with the same connection ID and scope cleanup to the original connection. Honor both local and system microphone mute during setup.
 - Repair the visible history through its oldest cached message after reconnect. Honor the media preference in notifications and clear account notifications and files on logout.
 
 - Show one bot token on creation or rotation. A missing token prefix means the owner needs to issue a token before using webhooks.
@@ -13,7 +13,7 @@
 - Full defaults to WebSocket. Firebase starts only after opt-in. The FOSS flavor excludes Firebase so a distributor can build without it.
 - Include FOSS in a development draft only by manual request. Before the workflow reaches main, use the [include-foss] marker on an explicitly requested dev build.
 - Partition sessions, drafts, cached files, outbox records and notification registration by installation so accounts can use different servers.
-- Move each draft into its own durable outbox row atomically. Keep rejected drafts visible without blocking later messages.
+- Move each draft into its own durable outbox row atomically. Keep rejected drafts visible without blocking later messages. After a lost edit response, compare the remote message before automatic replay and require an explicit retry for a conflicting edit.
 - Releasing the send button after recording stages a voice attachment. Publishing always requires a separate send action.
 - Never request the camera, microphone or projection during startup. Stop local screen capture on lock. Drop incoming video subscriptions in the background without PiP and while locked so audio calls can continue without video traffic.
 - Keep Dev visibility independent from overrides. Export numeric changes only and remove saved values on reset.

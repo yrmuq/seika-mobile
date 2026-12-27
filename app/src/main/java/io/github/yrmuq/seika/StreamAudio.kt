@@ -138,7 +138,20 @@ internal class StreamPlayer(hub: Hub, initial: Float) {
     private val frames = Channel<ByteArray>(5, BufferOverflow.DROP_OLDEST)
     @Volatile var gain = initial
     private val job = hub.task {
-        withContext(Dispatchers.IO) { recoverStreamAudio { play() } }
+        withContext(Dispatchers.IO) {
+            while (isActive) {
+                try {
+                    recoverStreamAudio { play() }
+                    break
+                } catch (e: Exception) {
+                    if (e is CancellationException || e is SecurityException) throw e
+                    // A route change may leave the output device unavailable for several seconds.
+                    delay(5000)
+                    while (frames.tryReceive().isSuccess) ensureActive()
+                    frames.receive()
+                }
+            }
+        }
     }
 
     private suspend fun play() {

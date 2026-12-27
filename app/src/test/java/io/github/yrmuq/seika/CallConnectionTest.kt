@@ -13,6 +13,23 @@ import retrofit2.Response
 
 class CallConnectionTest {
     @Test
+    fun nullableConnectResultIsSuccessAndARealTimeoutIsReported() {
+        suspend fun connect(): Nothing? = null
+        runBlocking { callTimeout(1000) { connect() } }
+        assertThrows(SocketTimeoutException::class.java) {
+            runBlocking { callTimeout(1) { kotlinx.coroutines.awaitCancellation() } }
+        }
+    }
+
+    @Test
+    fun systemAndLocalMuteDoNotOverrideEachOther() {
+        val local = MicState(local = true)
+        assertTrue(local.copy(system = true).copy(system = false).muted)
+        assertTrue(local.copy(system = true).copy(local = false).muted)
+        assertFalse(MicState().muted)
+    }
+
+    @Test
     fun sdkAppendsJustOneRtcPath() {
         for (suffix in listOf("", "/", "/rtc", "/rtc/", "/rtc//")) {
             for (base in listOf("wss://rtc", "https://example.org:8443/proxy", "ws://[::1]:7880"))

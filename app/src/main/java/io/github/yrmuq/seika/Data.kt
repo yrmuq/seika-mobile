@@ -253,12 +253,14 @@ class Account(val data: Obj, private val vault: Vault) {
         }
     }
 
-    suspend fun forget() =
+    suspend fun forget(): String? =
         withContext(Dispatchers.IO) {
             lock.withLock {
-                if (removed) return@withLock
+                if (removed) return@withLock null
+                // Read the final token after any in-flight rotation and prevent a later refresh.
                 removed = true
                 vault.write(key, null)
+                data.str("refresh_token").ifBlank { null }
             }
         }
 

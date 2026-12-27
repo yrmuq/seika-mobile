@@ -5,6 +5,36 @@ import org.junit.Test
 
 class ScrollTest {
     @Test
+    fun reopeningCanRestoreBeyondTheCacheEvenIfTheExactMessageWasDeleted() =
+        kotlinx.coroutines.runBlocking {
+            val rows = (1..1000).filter { it != 680 }.map { json("id" to it.toString().padStart(4, '0')) }
+            val (shown, older) = historyWindow(rows.takeLast(250), false, "0680") { before ->
+                rows.filter { before == null || it.id < before }.takeLast(101)
+            }
+            assertTrue(older)
+            assertTrue(shown.any { it.id == "0679" })
+            assertEquals("1000", shown.last().id)
+        }
+
+    @Test
+    fun newMessagesDoNotLoadAnExtraPageOnEveryRefresh() = kotlinx.coroutines.runBlocking {
+        val rows = (1..1005).map { json("id" to it.toString().padStart(4, '0')) }
+        var shown = rows.take(1000).takeLast(100)
+        for (total in 1001..1005) {
+            var requests = 0
+            val (updated, more) = historyWindow(shown, false) { before ->
+                requests++
+                rows.take(total).filter { before == null || it.id < before }.takeLast(101)
+            }
+            assertEquals(2, requests)
+            assertEquals("0901", updated.first().id)
+            assertEquals(total - 900, updated.size)
+            assertTrue(more)
+            shown = updated
+        }
+    }
+
+    @Test
     fun fractionalRemaindersInsideAListAreNotOverscroll() {
         for (reversed in listOf(false, true)) {
             assertFalse(atScrollEdge(.25f, reversed, true, true))
