@@ -261,7 +261,7 @@ class Hub(val app: Application) {
             do {
                 if (loadOlder) olderPending = false else syncPending = false
                 val result = historyWindow(messages, loadOlder) { before ->
-                    a.list("chats/$chat/messages?limit=100" + (before?.let { "&before=$it" } ?: ""))
+                    a.list("chats/$chat/messages?limit=101" + (before?.let { "&before=$it" } ?: ""))
                 }
                 if (generation != historyGeneration || selected != chat || active !== a) return@task
                 hasOlder = result.second
@@ -575,12 +575,15 @@ internal suspend fun historyWindow(
     val pages = ArrayDeque<List<Obj>>()
     if (older) pages.addFirst(previous)
     while (true) {
-        val batch = page(before)
+        // The extra row distinguishes a full last page from a page with older messages.
+        val window = page(before)
+        val more = window.size > 100
+        val batch = window.takeLast(100)
         val first = batch.firstOrNull()?.id
         check(before == null || first == null || first < before)
         pages.addFirst(batch)
-        if (older || batch.size < 100 || boundary == null || first == null || first <= boundary) {
-            return pages.flatten().distinctBy { it.id } to (batch.size == 100)
+        if (older || !more || boundary == null || first == null || first <= boundary) {
+            return pages.flatten().distinctBy { it.id } to more
         }
         before = first
     }

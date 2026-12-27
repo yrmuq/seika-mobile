@@ -23,7 +23,7 @@ class ClientTest {
         val remote = (1..321).filter { it != 7 }.map(::message)
         val old = (1..100).map { message(it).put("body", "old") }
         val (fresh, more) = historyWindow(old, false) { cursor ->
-            remote.filter { cursor == null || it.id < cursor }.takeLast(100)
+            remote.filter { cursor == null || it.id < cursor }.takeLast(101)
         }
         assertEquals(remote.map { it.id }, fresh.map { it.id })
         assertEquals("new", fresh.first().str("body"))
@@ -31,6 +31,23 @@ class ClientTest {
         val (end, older) = historyWindow(remote.takeLast(100), true) { emptyList() }
         assertEquals(100, end.size)
         assertFalse(older)
+    }
+
+    @Test
+    fun fullLastPageHasNoLoadMoreButton() = kotlinx.coroutines.runBlocking {
+        for (total in listOf(0, 99, 100, 101, 200, 201)) {
+            val rows = (1..total).map { json("id" to it.toString().padStart(4, '0')) }
+            var shown = emptyList<Obj>()
+            do {
+                val (loaded, more) = historyWindow(shown, shown.isNotEmpty()) { before ->
+                    rows.filter { before == null || it.id < before }.takeLast(101)
+                }
+                assertEquals(minOf(total, shown.size + 100), loaded.size)
+                assertEquals(loaded.size < total, more)
+                shown = loaded
+            } while (more)
+            assertEquals(rows.map { it.id }, shown.map { it.id })
+        }
     }
 
     @Test
