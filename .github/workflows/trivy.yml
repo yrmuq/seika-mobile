@@ -26,7 +26,6 @@ jobs:
       source_sha: ${{ inputs.source_sha || github.sha }}
       premerge: ${{ inputs.premerge || false }}
       extended: true
-      gate: ${{ github.event_name == 'pull_request' && 'pr' || 'report' }}
   sarif:
     if: github.event_name == 'schedule' && always()
     needs: trivy

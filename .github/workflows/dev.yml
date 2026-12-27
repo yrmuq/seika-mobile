@@ -110,7 +110,10 @@ jobs:
           path: login-*.png
   trivy:
     if: github.event_name == 'pull_request'
-    uses: ./.github/workflows/trivy.yml
+    uses: yrmuq/.github/.github/workflows/trivy.yml@main
+    with:
+      gate: pr
+      extended: true
   check:
     if: always() && !cancelled() && github.event_name == 'pull_request'
     needs: [plan, apk, emulator, trivy]

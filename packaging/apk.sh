@@ -21,6 +21,7 @@ for apk in dist/*.apk; do
     manifest=$("$tools/aapt2" dump badging "$apk")
     printf '%s\n' "$manifest" | grep -F "versionName='${DEV_VERSION:-0.0.0-dev.local}'"
     printf '%s\n' "$manifest" | grep -E "^(application-label:|application: label=)'Seika dev'"
+    printf '%s\n' "$manifest" | grep -F "versionCode='${GITHUB_RUN_NUMBER:-1}'"
     "$tools/zipalign" -c -P 16 4 "$apk"
     unzip -Z1 "$apk" | grep -Fx lib/arm64-v8a/liblkjingle_peerconnection_so.so
 done
