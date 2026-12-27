@@ -9,6 +9,18 @@ import org.junit.Test
 
 class ClientTest {
     @Test
+    fun voiceAndScreenVolumesAreIndependent() {
+        for (voice in listOf(0f, 1f, 2f)) {
+            for (stream in listOf(0f, 1f, 2f)) {
+                assertEquals(voice, playbackLevel(false, voice, 1f, stream))
+                assertEquals(stream, playbackLevel(true, voice, 0f, stream))
+            }
+        }
+        assertEquals(2f, playbackLevel(false, 2f, 2f, 0f))
+        assertEquals(0.5f, playbackLevel(false, 1f, 0.5f, 2f))
+    }
+
+    @Test
     fun retriesKeepTheSameReceipt() {
         val slot = "out/1798378410000/" + uuid()
         val key = receiptId(slot)

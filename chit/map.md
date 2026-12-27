@@ -8,7 +8,7 @@
 - `Data.kt` implements per-account Retrofit and OkHttp access, Room storage, the Android Keystore session vault, persistent `filesDir/media_cache` file storage, and `AvatarCache` (RAM `ImageBitmap`/bytes + disk cache).
 - `Hub.kt` connects chat state, WebSocket events including incremental presence updates and WorkManager delivery and cleanup. It also coalesces history refreshes, reconciles paged history and coordinates outbox retries with chat deletion.
 - `Alerts.kt` handles notification channels, the foreground service and UnifiedPush. The full and foss source sets provide separate FirebaseMode implementations.
-- `Calls.kt` manages Android Telecom, LiveKit, track subscriptions and MediaProjection. `Voice.kt` connects audio processing, MediaCodec, Ogg muxing, playback and proximity.
+- `Calls.kt` manages Android Telecom, LiveKit, track subscriptions and MediaProjection. `StreamAudio.kt` handles separate encrypted Android playback capture, Opus packets and per-share playout. `Voice.kt` connects audio processing, MediaCodec, Ogg muxing, playback and proximity.
 - `Settings.kt` uses DataStore, imports and exports Dev overrides and loads the bundled language catalogs.
 - `packaging/` builds the ARM64 APKs, checks each development application ID, label and version before signing and runs the x86_64 emulator check with offline fixtures from the debug-only `SampleActivity.kt`.
 - The scheduled Android release readiness check tests both release flavors without signing or publishing them.

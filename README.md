@@ -41,6 +41,8 @@ Swipe the chat list | Switch between the available categories.
 Tap a section heading | Collapse or expand the section.
 Tap or drag across a waveform | Seek in a voice note.
 Hold a message | Open the context menu.
+Tap the speaker in a call | Adjust voice volume or choose an audio device.
+Tap the monitor with a speaker beside Stop or Hide | Adjust only that participant's screen audio from 0% to 200% for this call.
 Tap the About logo five times | Show or hide Dev settings.
 Tap your avatar | Switch or add an account.
 
@@ -48,7 +50,7 @@ Choose a 4, 6 or 8 digit PIN under **Settings → Security**. Enabling fingerpri
 
 Disable **Settings → General → External images** to require a tap before fetching link previews and remote images. Chat attachments still load from your server.
 
-Allow microphone access before recording. Android requests consent for each new projection. Locking the phone ends local screen sharing.
+Allow microphone access before recording. Android requests consent for each new projection. Locking the phone ends local screen sharing. Update both clients for separate audio when sharing from Android. Older viewers receive video and voice only.
 
 </details>
 

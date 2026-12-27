@@ -15,7 +15,7 @@ import io.livekit.android.room.Room
 import io.livekit.android.room.participant.*
 import io.livekit.android.room.track.*
 import io.livekit.android.room.track.screencapture.ScreenCaptureParams
-import java.nio.ByteBuffer
+import livekit.LivekitModels
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.*
 
@@ -47,7 +47,9 @@ class Calls(val hub: Hub) {
     private var collecting: Job? = null
     private var phone: Job? = null
     private var heartbeat: Job? = null
-    private var screenAudio: ScreenAudioCapturer? = null
+    private var screenAudio: Job? = null
+    private val players = mutableMapOf<String, StreamPlayer>()
+    val streamVolumes = mutableStateMapOf<String, Float>()
     val dsp = Processor()
     var started by mutableStateOf(java.time.Instant.now())
     val lastRing = mutableStateMapOf<String, Int>()
@@ -65,6 +67,20 @@ class Calls(val hub: Hub) {
         output = level
         subscribe()
         if (changed) announce()
+    }
+
+    private fun streamVisible(id: String) =
+        receiveVideo(foreground, pip, blocked) && id !in hidden
+
+    private fun receiveStream(event: RoomEvent.DataReceived) {
+        val sender = event.participant ?: return
+        val id = sender.identity?.value ?: return
+        if (event.encryptionType != LivekitModels.Encryption.Type.GCM ||
+            event.participantIdentity != id || event.data.size !in 1..1275 ||
+            !streamVisible(id) || sender.getTrackPublication(Track.Source.SCREEN_SHARE) == null ||
+            sender.getTrackPublication(Track.Source.SCREEN_SHARE_AUDIO) != null
+        ) return
+        players.getOrPut(id) { StreamPlayer(hub, streamVolumes[id] ?: 1f) }.offer(event.data)
     }
 
     private fun receive(event: RoomEvent.DataReceived) {
@@ -93,6 +109,7 @@ class Calls(val hub: Hub) {
         CallsManager(app).apply { registerAppWithTelecom(CallsManager.CAPABILITY_BASELINE) }
     }
 
+    @OptIn(io.livekit.android.annotations.Beta::class)
     fun begin(a: Account, id: String, incoming: Incoming? = null) = hub.task {
         guard.withLock {
             if (owner != null) {
@@ -153,6 +170,10 @@ class Calls(val hub: Hub) {
                     hub.scope.launch {
                         r.events.collect { event ->
                             if (r !== room) return@collect
+                            if (event is RoomEvent.DataReceived && event.topic == STREAM_AUDIO) {
+                                receiveStream(event)
+                                return@collect
+                            }
                             when (event) {
                                 is RoomEvent.DataReceived -> receive(event)
                                 is RoomEvent.ParticipantConnected,
@@ -169,6 +190,7 @@ class Calls(val hub: Hub) {
                         }
                     }
                 r.connect(details.getString("livekit_url"), details.getString("livekit_token"))
+                r.e2eeManager?.dataChannelEncryptionEnabled = true
                 val name = incoming?.name ?: hub.chat?.title(a.uid) ?: "Seika"
                 phone = hub.task {
                     val attr =
@@ -235,57 +257,44 @@ class Calls(val hub: Hub) {
         dsp.update(hub.config)
         val local = room?.localParticipant ?: return
         val mic = local.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
-        val mix = screenAudio
-        mic?.setAudioBufferCallback(
-            if (mix == null) dsp
-            else
-                object : AudioBufferCallback {
-                    override fun onBuffer(
-                        buffer: ByteBuffer,
-                        audioFormat: Int,
-                        channelCount: Int,
-                        sampleRate: Int,
-                        bytesRead: Int,
-                        captureTimeNs: Long,
-                    ): Long {
-                        dsp.onBuffer(
-                            buffer,
-                            audioFormat,
-                            channelCount,
-                            sampleRate,
-                            bytesRead,
-                            captureTimeNs,
-                        )
-                        return mix.onBuffer(
-                            buffer,
-                            audioFormat,
-                            channelCount,
-                            sampleRate,
-                            bytesRead,
-                            captureTimeNs,
-                        )
-                    }
-                }
-        )
+        mic?.setAudioBufferCallback(dsp)
+    }
+
+    fun streamVolume(uid: String, level: Float) {
+        streamVolumes[uid] = level.coerceIn(0f, 2f)
+        subscribe()
     }
 
     fun select(endpoint: CallEndpointCompat) = hub.task { control?.requestEndpointChange(endpoint) }
 
     fun subscribe() {
         val visible = receiveVideo(foreground, pip, blocked)
-        room?.remoteParticipants?.values?.forEach { p ->
+        val participants = room?.remoteParticipants?.values.orEmpty()
+        players.keys.toList().forEach { uid ->
+            val sender = participants.find { it.identity?.value == uid }
+            if (!streamVisible(uid) || sender?.getTrackPublication(Track.Source.SCREEN_SHARE) == null ||
+                sender.getTrackPublication(Track.Source.SCREEN_SHARE_AUDIO) != null
+            ) players.remove(uid)?.stop()
+            else players[uid]?.gain = streamVolumes[uid] ?: 1f
+        }
+        participants.forEach { p ->
             val uid = p.identity?.value.orEmpty()
             p.trackPublications.values.filterIsInstance<RemoteTrackPublication>().forEach { pub ->
                 val wanted =
                     when (pub.source) {
                         Track.Source.SCREEN_SHARE,
-                        Track.Source.SCREEN_SHARE_AUDIO -> visible && uid !in hidden
+                        Track.Source.SCREEN_SHARE_AUDIO -> streamVisible(uid)
                         Track.Source.CAMERA -> visible
                         else -> true
                     }
                 if (pub.isDesired != wanted) pub.setSubscribed(wanted)
                 (pub.track as? RemoteAudioTrack)?.setVolume(
-                    ((volumes[uid] ?: 1f) * output).coerceAtMost(2f).toDouble()
+                    playbackLevel(
+                        pub.source == Track.Source.SCREEN_SHARE_AUDIO,
+                        output,
+                        volumes[uid] ?: 1f,
+                        streamVolumes[uid] ?: 1f,
+                    ).toDouble()
                 )
             }
         }
@@ -368,28 +377,38 @@ class Calls(val hub: Hub) {
 
     fun share(data: Intent?): Job = hub.task {
         projection.withLock {
-            val p = room?.localParticipant ?: return@withLock
+            val r = room ?: return@withLock
+            val p = r.localParticipant
             if (data != null && !blocked) {
+                if (sharing) return@withLock
                 val params =
                     ScreenCaptureParams(
                         data,
-                        onStop = { hub.scope.launch { if (sharing) share(null) } },
+                        onStop = { hub.scope.launch { if (room === r && sharing) share(null) } },
                     )
-                sharing = p.setScreenShareEnabled(true, params)
+                val enabled = p.setScreenShareEnabled(true, params)
+                if (room !== r) return@withLock
+                sharing = enabled
                 if (sharing) hub.cue(Cue.Share)
                 if (sharing && hub.config.flag("screenAudio")) {
-                    screenAudio =
-                        ScreenAudioCapturer.createFromScreenShareTrack(
-                            p.getTrackPublication(Track.Source.SCREEN_SHARE)?.track
+                    screenAudio = hub.task {
+                        val capture = checkNotNull(
+                            ScreenAudioCapturer.createFromScreenShareTrack(
+                                p.getTrackPublication(Track.Source.SCREEN_SHARE)?.track
+                            )
                         )
-                    audio()
+                        try {
+                            sendStreamAudio(r, capture)
+                        } finally {
+                            capture.releaseAudioResources()
+                        }
+                    }
                 }
                 if (blocked) share(null)
             } else if (sharing) {
                 sharing = false
-                screenAudio?.releaseAudioResources()
+                screenAudio?.cancelAndJoin()
                 screenAudio = null
-                audio()
                 p.setScreenShareEnabled(false)
                 hub.cue(Cue.StopShare)
             }
@@ -411,8 +430,10 @@ class Calls(val hub: Hub) {
         val a = owner ?: return
         heartbeat?.cancel()
         collecting?.cancel()
-        screenAudio?.releaseAudioResources()
+        screenAudio?.cancelAndJoin()
         screenAudio = null
+        players.values.forEach { it.stop() }
+        players.clear()
         room?.disconnect()
         room?.release()
         room = null
@@ -432,6 +453,7 @@ class Calls(val hub: Hub) {
         lastRing.clear()
         output = 1f
         volumes.clear()
+        streamVolumes.clear()
         hidden.clear()
         camera = false
         muted = false

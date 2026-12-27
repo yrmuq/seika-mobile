@@ -11,6 +11,8 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -52,6 +54,33 @@ fun LiveVideo(r: Room, track: VideoTrack) {
                 it.release()
             },
         )
+    }
+}
+
+@Composable
+private fun StreamVolume(calls: Calls, uid: String, tint: Color = LocalContentColor.current) {
+    val value = calls.streamVolumes[uid] ?: 1f
+    var open by remember(calls.call, uid) { mutableStateOf(false) }
+    val title = t("Stream volume")
+    Box {
+        IconButton({ open = true }) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.DesktopWindows, title, Modifier.size(28.dp), tint)
+                Icon(
+                    if (value == 0f) Icons.AutoMirrored.Filled.VolumeOff
+                    else Icons.AutoMirrored.Filled.VolumeUp,
+                    null,
+                    Modifier.offset(y = (-2).dp).size(14.dp),
+                    tint,
+                )
+            }
+        }
+        DropdownMenu(open, { open = false }) {
+            Column(Modifier.width(232.dp).padding(horizontal = 16.dp)) {
+                Text(title + " · " + (value * 100).toInt() + "%")
+                Slider(value, { calls.streamVolume(uid, it) }, valueRange = 0f..2f)
+            }
+        }
     }
 }
 
@@ -132,13 +161,17 @@ fun CallPage(h: Hub) {
                     c.subscribe()
                 }
             Box {
-                Tool(Icons.Default.VolumeUp, "Output") {
+                Tool(
+                    if (c.output == 0f) Icons.AutoMirrored.Filled.VolumeOff
+                    else Icons.AutoMirrored.Filled.VolumeUp,
+                    "Voice volume",
+                ) {
                     route = true
                     bt { route = true }
                 }
                 DropdownMenu(route, { route = false }) {
                     Column(Modifier.width(214.dp).padding(horizontal = 16.dp)) {
-                        Text(t("Volume") + " · " + (c.output * 100).toInt() + "%")
+                        Text(t("Voice volume") + " · " + (c.output * 100).toInt() + "%")
                         Slider(c.output, c::volume, valueRange = 0f..2f)
                     }
                     c.endpoints.forEach { e ->
@@ -156,11 +189,13 @@ fun CallPage(h: Hub) {
         if (screen != null && r != null && !absent)
             Box(Modifier.fillMaxWidth().weight(2f).background(Color.Black)) {
                 LiveVideo(r, screen)
-                Row(Modifier.align(Alignment.BottomEnd)) {
-                    if (group)
+                Row(Modifier.align(Alignment.BottomEnd).background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(24.dp))) {
+                    if (group) {
+                        focus.identity?.value?.let { StreamVolume(c, it, Color.White) }
                         Tool(Icons.Default.VisibilityOff, "Hide", Color.White) {
                             focus.identity?.value?.let { c.stopRemote(it, false) }
                         }
+                    }
                     if (screens.size > 1)
                         Tool(Icons.Default.SwapHoriz, "Switch", Color.White) {
                             index = (index + 1) % screens.size
@@ -252,7 +287,7 @@ fun CallPage(h: Hub) {
         if (volume.isNotEmpty())
             AlertDialog(
                 onDismissRequest = { volume = "" },
-                title = { Text(t("Volume")) },
+                title = { Text(t("Voice volume")) },
                 text = {
                     Column {
                         val v = c.volumes[volume] ?: 1f
@@ -302,6 +337,7 @@ fun CallPage(h: Hub) {
             }
             val remote = focus?.identity?.value
             if (!group && remote != null) {
+                StreamVolume(c, remote)
                 var progress by remember { mutableFloatStateOf(0f) }
                 Box(
                     Modifier.size(54.dp).pointerInput(remote) {

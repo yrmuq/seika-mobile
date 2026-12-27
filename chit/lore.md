@@ -37,5 +37,5 @@
 ## External Compatibility Constraints
 
 - Use the server-issued LiveKit shared key as bytes at index zero and the same Ogg Opus voice file naming convention as the desktop client.
-- Preserve the two-byte LiveKit `seika-audio` flags for microphone mute and silenced output. Use the same camera filter for preview and publication.
+- Preserve the two-byte LiveKit `seika-audio` flags for microphone mute and silenced output. Adjust voice and screen playback independently. Keep screen levels per sender for this call. Send Android playback only as encrypted lossy mono Opus packets on `seika-screen-opus-v1` (48 kHz, 20 ms), never through the mic. Ignore hidden shares and prefer native screen audio when available. Use the same camera filter for preview and publication.
 - Use independent application IDs and signing identities for development and production. Keep the development certificate stable across test updates.
