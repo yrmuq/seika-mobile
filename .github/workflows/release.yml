@@ -1,0 +1,21 @@
+name: Android release readiness
+on:
+  schedule:
+    - cron: "0 17 * * 5"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          java-version: '21'
+          distribution: temurin
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
+      - run: ./gradlew :app:testFullReleaseUnitTest :app:testFossReleaseUnitTest

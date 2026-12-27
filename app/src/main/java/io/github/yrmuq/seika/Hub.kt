@@ -194,7 +194,6 @@ class Hub(val app: Application) {
         }
         reloadPending = false
         val a = active ?: return
-        listJob?.cancel()
         val generation = ++chatRevision
         listJob = task {
             try {

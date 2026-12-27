@@ -11,3 +11,5 @@
 - `Calls.kt` manages Android Telecom, LiveKit, track subscriptions and MediaProjection. `Voice.kt` connects audio processing, MediaCodec, Ogg muxing, playback and proximity.
 - `Settings.kt` uses DataStore, imports and exports Dev overrides and loads the bundled language catalogs.
 - `packaging/` builds the ARM64 APKs, checks each development application ID before signing and runs the x86_64 emulator check with offline fixtures from the debug-only `SampleActivity.kt`.
+
+- The scheduled Android release readiness check tests both release flavors without signing or publishing them.
