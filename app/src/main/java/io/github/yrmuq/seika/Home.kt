@@ -241,9 +241,6 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
             object : ViewConfiguration by platform {
                 override val minimumFlingVelocity
                     get() = platform.minimumFlingVelocity * .65f
-
-                override val touchSlop
-                    get() = platform.touchSlop * .85f
             }
         }
     CompositionLocalProvider(LocalViewConfiguration provides swipes) {
@@ -425,13 +422,17 @@ private fun ChatRow(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
             }
+            val preview = chat.str("last_message_preview")
+            val spoiler = t("Spoiler")
+            val hidden = t("Hidden")
             Text(
                 chat.optJSONObject("last_call_history")?.let {
                     if (it.optBoolean("active")) t("Call started")
                     else historyLabel(it, a.uid, group)
                 }
-                    ?: plainPreview(chat.str("last_message_preview"), t("Spoiler"), t("Hidden"))
-                        .trimStart { it == ' ' || it == '\t' },
+                    ?: remember(preview, spoiler, hidden) {
+                        plainPreview(preview, spoiler, hidden).trimStart { it == ' ' || it == '\t' }
+                    },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = s.metric("preview").sp,
                 maxLines = s.number("preview_lines", 1).coerceIn(1, 4),

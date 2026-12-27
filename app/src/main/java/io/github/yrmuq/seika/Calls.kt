@@ -27,6 +27,7 @@ class Calls(val hub: Hub) {
     private val app = hub.app
     private val guard = Mutex()
     private var connection = ""
+    private var joining: Job? = null
     var owner by mutableStateOf<Account?>(null)
     var chat by mutableStateOf("")
     var call by mutableStateOf("")
@@ -115,7 +116,7 @@ class Calls(val hub: Hub) {
     fun begin(a: Account, id: String, incoming: Incoming? = null) = hub.task {
         guard.withLock {
             if (owner != null) {
-                if (incoming == null) return@withLock
+                if (incoming == null || (owner === a && call == incoming.call)) return@withLock
                 finishSession()
             }
             hub.listening.stop()
@@ -127,15 +128,19 @@ class Calls(val hub: Hub) {
             owner = a
             if (incoming == null) hub.cue(Cue.Dial)
             chat = id
-            connection = uuid()
+            val connectedId = uuid()
+            connection = connectedId
+            joining = currentCoroutineContext().job
             minimized = false
-            hub.background()
             try {
+                hub.background()
                 val request =
                     if (incoming == null) "start?connection=$connection"
                     else "join?connection=$connection&call=${incoming.call}"
                 val details = a.post("chats/$id/call/$request")
                 call = details.getString("call_id")
+                check(details.getString("chat_id") == id && (incoming == null || call == incoming.call))
+                val url = liveKitBaseUrl(details.getString("livekit_url"))
                 started =
                     runCatching { java.time.Instant.parse(details.str("started_at")) }
                         .getOrDefault(started)
@@ -184,15 +189,18 @@ class Calls(val hub: Hub) {
                                     event.participant.identity?.value?.let { indicators.remove(it) }
                                 else -> Unit
                             }
-                            if (event is RoomEvent.Disconnected) hub.task { end() }
-                            else {
+                            if (event is RoomEvent.Disconnected) {
+                                if (joining == null) hub.task { end(expectedConnection = connectedId) }
+                            } else {
                                 update()
                                 subscribe()
                             }
                         }
                     }
-                r.connect(details.getString("livekit_url"), details.getString("livekit_token"))
-                r.e2eeManager?.dataChannelEncryptionEnabled = true
+                withTimeoutOrNull(40000) {
+                    r.connect(url, details.getString("livekit_token"))
+                } ?: throw java.net.SocketTimeoutException()
+                checkNotNull(r.e2eeManager).dataChannelEncryptionEnabled = true
                 val name = incoming?.name ?: hub.chat?.title(a.uid) ?: "Seika"
                 phone = hub.task {
                     val attr =
@@ -206,45 +214,60 @@ class Calls(val hub: Hub) {
                     telecom.addCall(
                         attr,
                         onAnswer = {},
-                        onDisconnect = { hub.task { end() } },
+                        onDisconnect = { hub.task { end(expectedConnection = connectedId) } },
                         onSetActive = {},
                         onSetInactive = {},
                     ) {
+                        if (room !== r) {
+                            disconnect(DisconnectCause(DisconnectCause.LOCAL))
+                            return@addCall
+                        }
                         control = this
                         launch {
                             if (incoming != null) answer(CallAttributesCompat.CALL_TYPE_AUDIO_CALL)
                             else setActive()
                         }
-                        launch { availableEndpoints.collect { endpoints = it } }
-                        launch { currentCallEndpoint.collect { route = it } }
+                        launch { availableEndpoints.collect { if (room === r) endpoints = it } }
+                        launch { currentCallEndpoint.collect { if (room === r) route = it } }
                         launch { isMuted.collect { if (room === r && it != muted) mic(!it) } }
                     }
                 }
-                check(r.localParticipant.setMicrophoneEnabled(true))
+                val micReady = withTimeoutOrNull(15000) {
+                    r.localParticipant.setMicrophoneEnabled(true)
+                } ?: throw java.net.SocketTimeoutException()
+                check(micReady)
                 audio()
-                a.post("chats/$id/call/connected?connection=$connection")
+                val confirm = "chats/$id/call/connected?connection=$connectedId"
+                confirmCall { a.post(confirm) }
+                check(r.state != Room.State.DISCONNECTED)
                 update()
                 subscribe()
                 announce()
-                val connectedId = connection
                 heartbeat =
                     hub.scope.launch {
                         while (isActive) {
                             delay(25000)
+                            if (room !== r) break
                             announce()
-                            runCatching {
-                                a.post("chats/$id/call/connected?connection=$connection")
-                            }
+                            runCatching { confirmCall { a.post(confirm) } }
                                 .onFailure {
                                     if (it is retrofit2.HttpException && it.code() in listOf(401, 403, 404, 409)) {
-                                        hub.task { if (owner === a && connection == connectedId) end() }
+                                        hub.task { end(expectedConnection = connectedId) }
                                     }
                                 }
                         }
                     }
             } catch (e: Exception) {
-                finishSession()
-                throw e
+                withContext(NonCancellable) { finishSession() }
+                when {
+                    e is CancellationException || e is java.io.IOException -> throw e
+                    e is retrofit2.HttpException && e.code() == 409 ->
+                        hub.error = "[SEIKA-MOB-1201] " + t("This call has ended")
+                    e is retrofit2.HttpException -> throw e
+                    else -> hub.error = "[SEIKA-MOB-1202] " + t("Could not join the call")
+                }
+            } finally {
+                joining = null
             }
         }
     }
@@ -318,7 +341,8 @@ class Calls(val hub: Hub) {
     }
 
     fun mic(enabled: Boolean) = hub.task {
-        if (room?.localParticipant?.setMicrophoneEnabled(enabled) == true) {
+        val r = room ?: return@task
+        if (r.localParticipant.setMicrophoneEnabled(enabled) && room === r) {
             if (muted == enabled) hub.cue(if (enabled) Cue.Unmuted else Cue.Muted)
             muted = !enabled
             announce()
@@ -361,7 +385,7 @@ class Calls(val hub: Hub) {
                 if (camera && blocked) cam(false)
                 update()
             } catch (e: Exception) {
-                camera = false
+                if (room?.localParticipant === p) camera = false
                 throw e
             } finally {
                 hub.alerts.service()
@@ -394,15 +418,18 @@ class Calls(val hub: Hub) {
                 if (sharing) hub.cue(Cue.Share)
                 if (sharing && hub.config.flag("screenAudio")) {
                     screenAudio = hub.task {
-                        val capture = checkNotNull(
-                            ScreenAudioCapturer.createFromScreenShareTrack(
-                                p.getTrackPublication(Track.Source.SCREEN_SHARE)?.track
+                        recoverStreamAudio {
+                            if (room !== r || blocked || !sharing) return@recoverStreamAudio
+                            val capture = checkNotNull(
+                                ScreenAudioCapturer.createFromScreenShareTrack(
+                                    p.getTrackPublication(Track.Source.SCREEN_SHARE)?.track
+                                )
                             )
-                        )
-                        try {
-                            sendStreamAudio(r, capture)
-                        } finally {
-                            capture.releaseAudioResources()
+                            try {
+                                sendStreamAudio(r, capture)
+                            } finally {
+                                capture.releaseAudioResources()
+                            }
                         }
                     }
                 }
@@ -426,26 +453,40 @@ class Calls(val hub: Hub) {
         }
     }
 
-    suspend fun end() = guard.withLock { finishSession() }
+    suspend fun end(expectedCall: String? = null, expectedConnection: String = connection) {
+        fun matches() = expectedConnection == connection && (expectedCall == null || call == expectedCall)
+        if (!matches()) return
+        joining?.cancel()
+        guard.withLock {
+            if (matches()) withContext(NonCancellable) { finishSession() }
+        }
+    }
 
     private suspend fun finishSession() {
         val a = owner ?: return
+        val previous = room
+        room = null
         heartbeat?.cancel()
+        heartbeat = null
         collecting?.cancel()
+        collecting = null
         screenAudio?.cancelAndJoin()
         screenAudio = null
         players.values.forEach { it.stop() }
         players.clear()
-        room?.disconnect()
-        room?.release()
-        room = null
-        runCatching { control?.disconnect(DisconnectCause(DisconnectCause.LOCAL)) }
+        runCatching { previous?.disconnect() }
+        runCatching { previous?.release() }
+        runCatching {
+            withTimeoutOrNull(2000) { control?.disconnect(DisconnectCause(DisconnectCause.LOCAL)) }
+        }
         phone?.cancel()
+        phone = null
         control = null
         endpoints = emptyList()
         route = null
-        val path = "chats/$chat/call/leave?connection=$connection&call=$call"
         val joined = call.isNotEmpty()
+        val path = "chats/$chat/call/leave?connection=$connection" + if (joined) "&call=$call" else ""
+        connection = ""
         call = ""
         chat = ""
         owner = null
@@ -462,7 +503,8 @@ class Calls(val hub: Hub) {
         sharing = false
         restoreCamera = false
         hub.background()
-        if (joined) runCatching { a.post(path) }
+        // The server might have accepted a join before its response was lost.
+        runCatching { withTimeoutOrNull(4000) { a.post(path) } }
         hub.reload()
     }
 }

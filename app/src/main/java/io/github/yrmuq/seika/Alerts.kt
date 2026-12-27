@@ -589,7 +589,8 @@ class Connection : Service() {
 class Actions : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         val h = c.hub
-        if (i.action == "end" && h.calls.call == i.getStringExtra("call")) h.task { h.calls.end() }
+        if (i.action == "end")
+            i.getStringExtra("call")?.let { id -> h.task { h.calls.end(expectedCall = id) } }
         if (i.action == "reject")
             h.incoming
                 ?.takeIf { it.call == i.getStringExtra("call") }

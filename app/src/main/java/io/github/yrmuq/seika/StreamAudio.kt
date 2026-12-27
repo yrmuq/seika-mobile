@@ -20,6 +20,28 @@ private const val BYTES = SAMPLES * 2
 internal fun playbackLevel(stream: Boolean, voice: Float, person: Float, screen: Float): Float =
     (if (stream) screen else voice * person).coerceIn(0f, 2f)
 
+internal inline fun writeSamples(size: Int, write: (Int, Int) -> Int) {
+    var offset = 0
+    while (offset < size) {
+        val written = write(offset, size - offset)
+        check(written in 1..(size - offset))
+        offset += written
+    }
+}
+
+internal suspend fun recoverStreamAudio(run: suspend () -> Unit) {
+    repeat(3) { attempt ->
+        currentCoroutineContext().ensureActive()
+        try {
+            run()
+            return
+        } catch (e: Exception) {
+            if (e is CancellationException || e is SecurityException || attempt == 2) throw e
+            delay(250L shl attempt)
+        }
+    }
+}
+
 private fun opus(encode: Boolean): MediaCodec {
     val mime = MediaFormat.MIMETYPE_AUDIO_OPUS
     val format = MediaFormat.createAudioFormat(mime, RATE, 1)
@@ -80,12 +102,19 @@ internal suspend fun sendStreamAudio(room: Room, capture: ScreenAudioCapturer) =
         val codec = opus(true)
         try {
             val scratch = ByteBuffer.allocateDirect(BYTES / 2)
+            var lost = 0
             codec.pump(
                 input = { buffer ->
                     repeat(2) {
                         ensureActive()
-                        val block = capture.onBufferRequest(scratch, PCM, 1, RATE, BYTES / 2, 0)
-                        val pcm = checkNotNull(block?.byteBuffer)
+                        var pcm = capture.onBufferRequest(scratch, PCM, 1, RATE, BYTES / 2, 0)?.byteBuffer
+                        var misses = 0
+                        while (pcm == null) {
+                            // A short read has no usable samples. Skip it without replaying stale audio.
+                            check(++misses <= 3)
+                            delay(10)
+                            pcm = capture.onBufferRequest(scratch, PCM, 1, RATE, BYTES / 2, 0)?.byteBuffer
+                        }
                         pcm.rewind()
                         buffer.put(pcm)
                     }
@@ -95,7 +124,9 @@ internal suspend fun sendStreamAudio(room: Room, capture: ScreenAudioCapturer) =
                     check(room.e2eeManager?.isDataChannelEncryptionEnabled() == true)
                     val packet = ByteArray(data.remaining())
                     data.get(packet)
-                    room.localParticipant.publishData(packet, DataPublishReliability.LOSSY, STREAM_AUDIO)
+                    val sent = room.localParticipant.publishData(packet, DataPublishReliability.LOSSY, STREAM_AUDIO)
+                    if (sent.isSuccess) lost = 0
+                    else if (++lost >= 25 || sent.exceptionOrNull() is CancellationException) sent.getOrThrow()
                 },
             )
         } finally {
@@ -107,44 +138,46 @@ internal class StreamPlayer(hub: Hub, initial: Float) {
     private val frames = Channel<ByteArray>(5, BufferOverflow.DROP_OLDEST)
     @Volatile var gain = initial
     private val job = hub.task {
-        withContext(Dispatchers.IO) {
-            val codec = opus(false)
+        withContext(Dispatchers.IO) { recoverStreamAudio { play() } }
+    }
+
+    private suspend fun play() {
+        val codec = opus(false)
+        try {
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder().setEncoding(PCM).setSampleRate(RATE)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
+                )
+                .setBufferSizeInBytes(maxOf(3 * BYTES, AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_MONO, PCM)))
+                .build()
             try {
-                val track = AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder().setEncoding(PCM).setSampleRate(RATE)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
-                    )
-                    .setBufferSizeInBytes(maxOf(3 * BYTES, AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_MONO, PCM)))
-                    .build()
-                try {
-                    track.play()
-                    val pcm = ShortArray(SAMPLES)
-                    codec.pump(
-                        input = { it.put(frames.receive()) },
-                        output = { data ->
-                            val samples = data.order(ByteOrder.nativeOrder()).asShortBuffer()
-                            val level = gain
-                            while (samples.hasRemaining()) {
-                                val n = minOf(pcm.size, samples.remaining())
-                                for (i in 0 until n)
-                                    pcm[i] = (samples.get() * level).toInt().coerceIn(-32768, 32767).toShort()
-                                check(track.write(pcm, 0, n) == n)
-                            }
-                        },
-                    )
-                } finally {
-                    track.release()
-                }
+                track.play()
+                val pcm = ShortArray(SAMPLES)
+                codec.pump(
+                    input = { it.put(frames.receive()) },
+                    output = { data ->
+                        val samples = data.order(ByteOrder.nativeOrder()).asShortBuffer()
+                        val level = gain
+                        while (samples.hasRemaining()) {
+                            val n = minOf(pcm.size, samples.remaining())
+                            for (i in 0 until n)
+                                pcm[i] = (samples.get() * level).toInt().coerceIn(-32768, 32767).toShort()
+                            writeSamples(n) { offset, count -> track.write(pcm, offset, count) }
+                        }
+                    },
+                )
             } finally {
-                codec.release()
+                track.release()
             }
+        } finally {
+            codec.release()
         }
     }
 

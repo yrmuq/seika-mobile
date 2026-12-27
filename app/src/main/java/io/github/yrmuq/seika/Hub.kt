@@ -68,7 +68,11 @@ class Hub(val app: Application) {
     var ready by mutableStateOf(false)
     var unread by mutableStateOf(mapOf<String, Int>())
     private val sockets = mutableMapOf<String, WebSocket>()
+    private val connected = mutableMapOf<String, WebSocket>()
     private val jobs = mutableMapOf<String, Job>()
+    private var networkJob: Job? = null
+    private val draining = mutableSetOf<Account>()
+    private val drainAgain = mutableSetOf<Account>()
 
     private var typing: Job? = null
     private var listJob: Job? = null
@@ -77,6 +81,7 @@ class Hub(val app: Application) {
     private var olderPending = false
     private var historyGeneration = 0
     private var lastRead = ""
+    private var pendingRead = ""
     var chatRevision by mutableIntStateOf(0)
     val chat
         get() = chats.firstOrNull { it.id == selected }
@@ -87,8 +92,9 @@ class Hub(val app: Application) {
         accounts = withContext(Dispatchers.IO) { vault.all().map { Account(it, vault) } }
         choose(accounts.firstOrNull { it.key == config["active"] } ?: accounts.firstOrNull())
         ready = true
+        runCatching { observeNetwork(app, ::networkChanged) }
         background()
-        accounts.forEach { a -> task { flush(a) } }
+        accounts.forEach(::requestFlush)
         accounts
             .filter { config.mode(it) == "firebase" }
             .forEach { FirebaseMode.enable(this@Hub, it) }
@@ -109,7 +115,7 @@ class Hub(val app: Application) {
             error =
                 when (e) {
                     is retrofit2.HttpException -> "[SEIKA-MOB-1001] HTTP ${e.code()}"
-                    is java.io.IOException -> "[SEIKA-MOB-1002] " + t("Connection failed")
+                    is java.io.IOException -> ioError(e, needsLocalAccess(app))
                     else -> "[SEIKA-MOB-1003] " + t("Operation failed")
                 }
         }
@@ -129,21 +135,37 @@ class Hub(val app: Application) {
         config["active"] = a?.key.orEmpty()
         if (a != null)
             listJob = task {
-                db.get(a.key, "chats")?.let { chats = JSONArray(it).objects() }
+                val cached = cachedRows(a, "chats")
+                if (active !== a) return@task
+                if (cached != null) chats = cached
                 listJob = null
                 reload()
             }
     }
 
+    private suspend fun cachedRows(a: Account, slot: String) =
+        withContext(Dispatchers.Default) {
+            db.get(a.key, slot)?.let { raw ->
+                try {
+                    JSONArray(raw).objects()
+                } catch (_: org.json.JSONException) {
+                    null // A damaged cache must not prevent a fresh request.
+                }
+            }
+        }
+
     fun login(server: String, session: Obj) {
         val old = accounts.find {
             it.server == server && it.uid == session.getJSONObject("user").id
         }
-        if (old != null) disconnect(old)
         val a =
-            Account(session.put("server", server).put("installation", old?.key ?: uuid()), vault)
+            Account(session.noteExpiry().put("server", server).put("installation", old?.key ?: uuid()), vault)
         task {
-            a.persist()
+            if (old == null) a.persist()
+            else {
+                old.sending.withLock { old.replaceWith(a) }
+                disconnect(old)
+            }
             accounts = accounts.filterNot { it === old } + a
             choose(a)
             background()
@@ -154,7 +176,7 @@ class Hub(val app: Application) {
         a.signingOut = true
         WorkManager.getInstance(app).cancelUniqueWork("send/${a.key}")
         alerts.clearAccount(a)
-        if (calls.owner === a) calls.end()
+        if (calls.owner === a) calls.end(expectedCall = calls.call)
         listening.stop()
         recorder.stop(true)
         disconnect(a)
@@ -183,13 +205,16 @@ class Hub(val app: Application) {
         selected = id
         messages = emptyList()
         lastRead = ""
+        pendingRead = ""
         writing = ""
         val a = active ?: return
         if (id.isEmpty()) return
         if (chat?.optBoolean("manual_unread") == true) task { chatAction(a, listOf(id), "open") }
+        val generation = historyGeneration
         syncJob = task {
-            db.get(a.key, "history/$id")?.let { messages = JSONArray(it).objects() }
-            if (selected == id && active === a) {
+            val cached = cachedRows(a, "history/$id")
+            if (generation == historyGeneration && selected == id && active === a) {
+                if (cached != null) messages = cached
                 syncJob = null
                 sync()
             }
@@ -242,7 +267,8 @@ class Hub(val app: Application) {
         if (a !== active || generation != chatRevision) return
         ownBots = bots
         unread = unread + (a.key to list.sumOf { it.unreadBadge() })
-        db.put(Local(a.key, "chats", JSONArray(list).toString()))
+        val cache = withContext(Dispatchers.Default) { JSONArray(list).toString() }
+        if (a === active && generation == chatRevision) db.put(Local(a.key, "chats", cache))
     }
 
     fun sync(older: Boolean = false) {
@@ -256,36 +282,60 @@ class Hub(val app: Application) {
             return
         }
         val generation = historyGeneration
+        if (older) olderPending = false else syncPending = false
+        val previous = messages
         syncJob = task {
-            var loadOlder = older
-            do {
-                if (loadOlder) olderPending = false else syncPending = false
-                val result = historyWindow(messages, loadOlder) { before ->
-                    a.list("chats/$chat/messages?limit=101" + (before?.let { "&before=$it" } ?: ""))
+            try {
+                val result = withContext(Dispatchers.Default) {
+                    historyWindow(previous, older) { before ->
+                        a.list("chats/$chat/messages?limit=101" + (before?.let { "&before=$it" } ?: ""))
+                    }
                 }
                 if (generation != historyGeneration || selected != chat || active !== a) return@task
                 hasOlder = result.second
                 messages = result.first
-                db.put(Local(a.key, "history/$chat", JSONArray(messages.takeLast(250)).toString()))
-                loadOlder = olderPending && hasOlder
                 if (!hasOlder) olderPending = false
-            } while (generation == historyGeneration && (syncPending || loadOlder))
+                val cache = withContext(Dispatchers.Default) { JSONArray(result.first.takeLast(250)).toString() }
+                if (generation == historyGeneration && selected == chat && active === a)
+                    db.put(Local(a.key, "history/$chat", cache))
+            } finally {
+                // A reconnect may have requested a second sync while the first one was failing.
+                if (generation == historyGeneration && selected == chat && active === a) {
+                    syncJob = null
+                    if (olderPending && hasOlder) sync(true) else if (syncPending) sync()
+                }
+            }
         }
+    }
+
+    private fun retryRead() {
+        if (pendingRead.isNotEmpty()) read(pendingRead)
     }
 
     fun read(id: String) {
         val a = active ?: return
         val chat = selected
-        if (id <= lastRead || id.isBlank() || chat.isBlank() || !visible || locked) return
-        lastRead = id
+        if (id.isBlank() || chat.isBlank() || !visible || locked) return
+        val through = maxOf(id, pendingRead)
+        if (through <= lastRead) return
+        lastRead = through
+        pendingRead = ""
+        val generation = historyGeneration
+        val socket = connected[a.key]
         task {
             try {
-                a.post("chats/$chat/read?through=$id")
-                if (chat == selected && a === active && messages.lastOrNull()?.id == id)
+                a.post("chats/$chat/read?through=$through")
+                if (generation == historyGeneration && chat == selected && a === active && messages.lastOrNull()?.id == through)
                     alerts.dismiss(a, chat)
-                reload()
+                if (a === active) reload()
             } catch (e: Exception) {
-                if (chat == selected && lastRead == id) lastRead = ""
+                if (generation == historyGeneration && a === active && chat == selected && lastRead == through) {
+                    lastRead = ""
+                    if (isRetryable(e)) {
+                        pendingRead = through
+                        if (connected[a.key] != null && connected[a.key] !== socket) retryRead()
+                    }
+                }
                 throw e
             }
         }
@@ -312,6 +362,7 @@ class Hub(val app: Application) {
                 localAttachment(file)
             } catch (e: Exception) {
                 file.delete()
+                if (e is java.io.IOException) throw LocalFileFailure(e)
                 throw e
             }
         }
@@ -335,6 +386,7 @@ class Hub(val app: Application) {
                     )
                     .build(),
             )
+        if (visible && connected[a.key] != null) requestFlush(a)
     }
 
     fun discard(a: Account, row: Local) = task {
@@ -348,6 +400,32 @@ class Hub(val app: Application) {
                     if (path.isNotBlank() && isInsideStaging(File(path), staging(a)))
                         File(path).delete()
                 }
+            }
+        }
+    }
+
+    // WorkManager may keep waiting for a validated Internet connection on a LAN. A live
+    // socket is sufficient to try immediately. The worker and this path share a.sending.
+    private fun requestFlush(a: Account) {
+        if (a.removed || a.signingOut) return
+        if (!draining.add(a)) {
+            drainAgain.add(a)
+            return
+        }
+        task {
+            try {
+                do {
+                    drainAgain.remove(a)
+                    try {
+                        withContext(Dispatchers.IO) { flush(a) }
+                    } catch (e: Exception) {
+                        if (!isRetryable(e)) throw e
+                        // Keep the durable worker scheduled for another attempt.
+                    }
+                } while (a in drainAgain)
+            } finally {
+                draining.remove(a)
+                drainAgain.remove(a)
             }
         }
     }
@@ -421,16 +499,46 @@ class Hub(val app: Application) {
         }
     }
 
-    fun background() {
-        for (a in accounts) {
-            if (visible || config.mode(a) == "websocket" || calls.owner === a) connect(a)
-            else disconnect(a)
+    fun networkChanged() {
+        if (!ready) return
+        networkJob?.cancel()
+        accounts.forEach(::disconnect)
+        networkJob = scope.launch {
+            delay(200)
+            withContext(Dispatchers.IO) { dropIdleConnections() }
+            updateSockets()
+            // Some reverse proxies forward HTTPS even when the WebSocket upgrade fails.
+            val a = active ?: return@launch
+            delay(2_000)
+            if (visible && active === a && connected[a.key] == null) {
+                reload()
+                sync()
+                retryRead()
+                requestFlush(a)
+            }
         }
+    }
+
+    fun background() {
+        updateSockets()
+        if (visible) retryRead()
         alerts.service()
+    }
+
+    private fun updateSockets() {
+        for (a in accounts) {
+            if (a.removed || a.signingOut || (!visible && config.mode(a) != "websocket" && calls.owner !== a))
+                disconnect(a)
+            else {
+                if (visible && sockets[a.key] == null) jobs.remove(a.key)?.cancel()
+                connect(a)
+            }
+        }
     }
 
     private fun disconnect(a: Account) {
         jobs.remove(a.key)?.cancel()
+        connected.remove(a.key)
         sockets.remove(a.key)?.cancel()
     }
 
@@ -438,19 +546,26 @@ class Hub(val app: Application) {
         if (jobs[a.key]?.isActive == true) return
         jobs[a.key] = scope.launch {
             var wait = 1000L
-            while (isActive && !a.removed) {
+            while (isActive && !a.removed && !a.signingOut) {
+                runCatching { a.prepareSocket() }
+                ensureActive()
+                if (a.removed || a.signingOut) break
                 val done = CompletableDeferred<Int>()
                 val ws =
                     a.socket(
                         object : WebSocketListener() {
                             override fun onOpen(webSocket: WebSocket, response: Response) {
-                                scope.launch {
+                                scope.launch opened@ {
+                                    if (sockets[a.key] !== webSocket || a.removed || a.signingOut) return@opened
+                                    connected[a.key] = webSocket
+                                    wait = 1000L
                                     if (a === active) {
                                         reload()
                                         sync()
+                                        retryRead()
                                     }
+                                    requestFlush(a)
                                 }
-                                wait = 1000
                             }
 
                             override fun onFailure(
@@ -470,12 +585,13 @@ class Hub(val app: Application) {
                             }
 
                             override fun onMessage(webSocket: WebSocket, text: String) {
-                                scope.launch {
-                                    val obj = runCatching { Obj(text) }.getOrNull() ?: return@launch
+                                scope.launch message@ {
+                                    if (sockets[a.key] !== webSocket || a.removed || a.signingOut) return@message
+                                    val obj = runCatching { Obj(text) }.getOrNull() ?: return@message
                                     event(
                                         a,
                                         obj.str("type"),
-                                        obj.optJSONObject("payload") ?: return@launch,
+                                        obj.optJSONObject("payload") ?: return@message,
                                     )
                                 }
                             }
@@ -483,8 +599,11 @@ class Hub(val app: Application) {
                     )
                 sockets[a.key] = ws
                 val why = done.await()
+                if (sockets[a.key] !== ws) break
+                sockets.remove(a.key)
+                connected.remove(a.key)
                 ws.cancel()
-                if (why == 401) runCatching { a.refresh() }
+                if (why == 401) runCatching { a.refreshSocket(ws) }
                 delay(wait)
                 wait = (wait * 2).coerceAtMost(60000)
             }
@@ -492,7 +611,7 @@ class Hub(val app: Application) {
     }
 
     fun event(a: Account, type: String, p: Obj) {
-        if (a.removed) return
+        if (a.removed || a.signingOut) return
         val id = p.str("chat_id")
         val current = a === active && selected == id
         when (type) {
@@ -516,7 +635,7 @@ class Hub(val app: Application) {
             "call.ended" -> {
                 alerts.cancelCall(a, p.str("call_id"), type == "call.ended")
                 if (type == "call.ended" && calls.owner === a && calls.call == p.str("call_id"))
-                    task { calls.end() }
+                    task { calls.end(expectedCall = p.str("call_id")) }
             }
             "chat.typing" -> {
                 if (current) {
@@ -599,6 +718,14 @@ private fun serverErrorCode(e: retrofit2.HttpException): String? =
     }
         .getOrNull()
 
+internal fun isRetryable(e: Exception): Boolean =
+    when (e) {
+        is java.io.FileNotFoundException, is LocalFileFailure -> false
+        is java.io.IOException -> true
+        is retrofit2.HttpException -> e.code() >= 500 || e.code() in listOf(408, 429)
+        else -> false
+    }
+
 fun permanentFailure(e: Exception): String? =
     when (e) {
         is java.io.FileNotFoundException -> "file"
@@ -619,10 +746,12 @@ class Outbox(context: Context, params: WorkerParameters) : CoroutineWorker(conte
         return try {
             hub.flush(a)
             Result.success()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: java.io.IOException) {
             Result.retry()
         } catch (e: retrofit2.HttpException) {
-            if (e.code() >= 500 || e.code() in listOf(408, 429)) Result.retry()
+            if (isRetryable(e)) Result.retry()
             else {
                 val detail = serverErrorCode(e) ?: e.code().toString()
                 hub.error = "[SEIKA-MOB-1004] " + t("Message pending") + " ($detail)"

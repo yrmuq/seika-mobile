@@ -361,6 +361,7 @@ fun Login(h: Hub, m: MobileModel) {
         val step = challenge
         if (step == null) {
             Form(host, "Server") { host = it }
+            LocalNetworkAccess(h, enabled = !busy)
             Form(user, "Username") { user = it }
             Form(password, "Password", true) { password = it }
             if (register) {

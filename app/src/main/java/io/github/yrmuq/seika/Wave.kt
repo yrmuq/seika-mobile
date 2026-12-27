@@ -26,6 +26,19 @@ import kotlinx.coroutines.*
 
 data class Wave(val bars: List<Float>, val seconds: Int)
 
+internal enum class WaveGesture {
+    Tap,
+    Seek,
+    Scroll,
+}
+
+internal fun waveGesture(dx: Float, dy: Float, slop: Float) =
+    when {
+        max(abs(dx), abs(dy)) < slop -> WaveGesture.Tap
+        abs(dx) > abs(dy) -> WaveGesture.Seek
+        else -> WaveGesture.Scroll
+    }
+
 fun bars(peaks: List<Int>): List<Float> {
     if (peaks.isEmpty()) return List(40) { 0f }
     val max = peaks.max().coerceAtLeast(1)
@@ -162,11 +175,21 @@ fun VoicePlayer(h: Hub, a: Account, f: Obj, local: Boolean, save: () -> Unit) {
                                 val v = (x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                                 if (p.playing == id) p.seek(v) else begin(v)
                             }
-                            down.consume()
-                            move(down.position.x)
-                            drag(down.id) {
-                                it.consume()
-                                move(it.position.x)
+                            var seeking = false
+                            while (true) {
+                                val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                                if (change.id != down.id || change.isConsumed) break
+                                if (!seeking) {
+                                    val delta = change.position - down.position
+                                    when (waveGesture(delta.x, delta.y, viewConfiguration.touchSlop)) {
+                                        WaveGesture.Scroll -> break
+                                        WaveGesture.Seek -> seeking = true
+                                        WaveGesture.Tap -> if (change.pressed) continue
+                                    }
+                                }
+                                change.consume()
+                                move(change.position.x)
+                                if (!change.pressed) break
                             }
                         }
                     }

@@ -3,6 +3,9 @@
 ## Required Behavior
 
 - Restore the previous composer after editing. Keep the same UUIDv7 for each retry, re-upload staged files after the server’s seven-day retention window and cancel queued sends when deleting a chat.
+- On Android 17 or newer, offer local network access at sign-in and in General. Request it only on a tap, keep the HTTPS host and certificate checks, and reconnect on grant or network handover. Ignore stale socket callbacks and finish persisting any rotated credentials.
+- Fetch older messages once per boundary within ten rows of the end. Preserve the visible message and offset, keep manual retry available, and leave vertical gestures to the list even over voice notes.
+- Strip a terminal `/rtc` before connecting to LiveKit. Retry only transient attendance failures once with the same connection ID and scope cleanup to the original connection.
 - Repair the visible history through its oldest cached message after reconnect. Honor the media preference in notifications and clear account notifications and files on logout.
 
 - Show one bot token on creation or rotation. A missing token prefix means the owner needs to issue a token before using webhooks.

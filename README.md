@@ -38,6 +38,7 @@ Hold Send | Record a voice note. Slide up to lock recording or left to cancel.
 Release Send | Attach the recording for review.
 Tap Send | Send the draft including its attachments.
 Swipe the chat list | Switch between the available categories.
+Scroll toward older messages | History loads automatically near the top. Tap **Earlier messages** to retry if needed.
 Tap a section heading | Collapse or expand the section.
 Tap or drag across a waveform | Seek in a voice note.
 Hold a message | Open the context menu.
@@ -47,6 +48,8 @@ Tap the About logo five times | Show or hide Dev settings.
 Tap your avatar | Switch or add an account.
 
 Choose a 4, 6 or 8 digit PIN under **Settings → Security**. Enabling fingerprint unlock requires a PIN for fallback. Incoming calls remain accessible while chats are locked.
+
+If your server domain resolves to a private address at home, choose **Allow local network access** at sign-in or under **Settings → General** on Android 17 and later. Keep using the same HTTPS domain. After a denial, open **Manage app permissions** to grant access. Seika reconnects when the network changes.
 
 Disable **Settings → General → External images** to require a tap before fetching link previews and remote images. Chat attachments still load from your server.
 
@@ -71,6 +74,7 @@ See the [server configuration notes](https://github.com/yrmuq/seika-server/blob/
 Component | Upstream | License | Integration Details
 --- | --- | --- | ---
 AndroidX | [androidx/androidx](https://github.com/androidx/androidx) | Apache-2.0 | Compose, Room, WorkManager, Telecom, DataStore and biometrics
+Protocol Buffers | [protocolbuffers/protobuf](https://github.com/protocolbuffers/protobuf) | BSD-3-Clause | LiveKit data packets and serialization
 LiveKit Android | [livekit/client-sdk-android](https://github.com/livekit/client-sdk-android) | Apache-2.0 | Calls and media
 OkHttp | [square/okhttp](https://github.com/square/okhttp) | Apache-2.0 | HTTP and WebSocket transport
 Retrofit | [square/retrofit](https://github.com/square/retrofit) | Apache-2.0 | API requests

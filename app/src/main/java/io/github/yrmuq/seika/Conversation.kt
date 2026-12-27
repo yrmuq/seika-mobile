@@ -162,6 +162,20 @@ class Draft(val h: Hub, val a: Account, val chat: String) {
     }
 }
 
+internal fun historyPosition(key: String, index: Int, offset: Int) =
+    when {
+        index == 0 && offset == 0 -> ""
+        offset == 0 -> key
+        else -> "$key:$offset"
+    }
+
+internal fun shouldLoadEarlier(
+    oldest: String?,
+    requested: String?,
+    count: Int,
+    lastVisible: Int,
+) = oldest != null && oldest != requested && lastVisible >= 0 && count - lastVisible <= 10
+
 @OptIn(kotlinx.coroutines.FlowPreview::class)
 @Composable
 fun Conversation(h: Hub, a: Account, id: String) {
@@ -186,7 +200,8 @@ fun Conversation(h: Hub, a: Account, id: String) {
         }
     val filtered =
         remember(messages, q) {
-            messages.asReversed().filter {
+            if (q.isEmpty()) messages.asReversed()
+            else messages.asReversed().filter {
                 it.str("body").contains(q, true) || it.str("title").contains(q, true)
             }
         }
@@ -283,21 +298,55 @@ fun Conversation(h: Hub, a: Account, id: String) {
     }
     val ready = messages.isNotEmpty()
     val newest = messages.lastOrNull()?.id
+    // Capture the position before the new row moves the previous first item.
+    val following = remember(newest) { !list.isScrollInProgress && !list.canScrollBackward }
     LaunchedEffect(newest) {
-        if (!search && list.firstVisibleItemIndex <= 1 && s[slot].isBlank()) list.scrollToItem(0)
+        if (current && !search && ready && following && !list.isScrollInProgress && s[slot].isBlank())
+            list.scrollToItem(0)
     }
-    LaunchedEffect(ready, search) {
-        if (!ready || search) return@LaunchedEffect
-        val index = filtered.indexOfFirst { it.id == s[slot] }
-        if (index > 0) list.scrollToItem(index)
-        snapshotFlow { list.firstVisibleItemIndex to list.isScrollInProgress }
-            .collect { (i, scroll) ->
-                if (h.selected == id && !scroll && list.layoutInfo.totalItemsCount > 0)
-                    s[slot] = if (i == 0) "" else h.messages.asReversed().getOrNull(i)?.id.orEmpty()
+    LaunchedEffect(slot, current, ready, search) {
+        if (!current || !ready || search) return@LaunchedEffect
+        val saved = s[slot]
+        val key = saved.substringBefore(':')
+        val index = if (key.isEmpty()) 0 else filtered.indexOfFirst { it.id == key }
+        val offset = saved.substringAfter(':', "").toIntOrNull()?.coerceAtLeast(0) ?: 0
+        if (index >= 0 && !list.isScrollInProgress && (index > 0 || offset > 0 || list.canScrollBackward))
+            list.scrollToItem(index, offset)
+        snapshotFlow {
+                if (list.isScrollInProgress) return@snapshotFlow null
+                val first = list.firstVisibleItemIndex
+                val visible = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == first }
+                (visible?.key as? String)?.let {
+                    historyPosition(it, first, list.firstVisibleItemScrollOffset)
+                }
+            }
+            .filterNotNull()
+            .collect { position ->
+                if (h.active === a && h.selected == id && s[slot] != position) s[slot] = position
             }
     }
-    LaunchedEffect(h.visible, messages.lastOrNull()?.id, search) {
-        if (h.visible && !search)
+    var requested by remember(slot) { mutableStateOf<String?>(null) }
+    fun earlier() {
+        if (!h.hasOlder || h.active !== a || h.selected != id) return
+        requested = h.messages.firstOrNull()?.id ?: return
+        h.sync(true)
+    }
+    LaunchedEffect(slot, current, search) {
+        if (!current || search) return@LaunchedEffect
+        // A failed request keeps the same boundary. Only the button may retry it.
+        snapshotFlow {
+                h.visible && !h.locked && h.hasOlder &&
+                    shouldLoadEarlier(
+                        h.messages.firstOrNull()?.id,
+                        requested,
+                        h.messages.size,
+                        list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1,
+                    )
+            }
+            .collect { if (it) earlier() }
+    }
+    LaunchedEffect(h.visible, current, newest, search) {
+        if (h.visible && current && !search)
             snapshotFlow { list.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? String }
                 .filterNotNull()
                 .debounce(250)
@@ -315,9 +364,9 @@ fun Conversation(h: Hub, a: Account, id: String) {
             ) {
                 items(filtered, key = { it.id }) { msg -> Bubble(h, a, msg, d) }
                 if (current && h.hasOlder && !search)
-                    item { TextButton({ h.sync(true) }) { Text(t("Earlier messages")) } }
+                    item { TextButton({ earlier() }) { Text(t("Earlier messages")) } }
             }
-            val showLatest by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 } }
+            val showLatest by remember(list) { derivedStateOf { list.canScrollBackward } }
             if (showLatest)
                 FilledIconButton(
                     { scope.launch { list.smoothScrollToBottom() } },

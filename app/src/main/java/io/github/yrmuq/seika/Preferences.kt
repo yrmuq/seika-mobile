@@ -210,6 +210,7 @@ fun Preferences(h: Hub, a: Account, close: () -> Unit) {
                             ) {
                                 s["language"] = it
                             }
+                            LocalNetworkAccess(h)
                             Toggle(s, "pip", "Auto PiP", true)
                             Toggle(s, "external", "External images", true)
                             Toggle(s, "screenAudio", "Share device audio")

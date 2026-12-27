@@ -171,8 +171,11 @@ private val transport =
     OkHttpClient.Builder()
         .followRedirects(false)
         .followSslRedirects(false)
+        .eventListener(LocalRouteFailures)
         .pingInterval(30, TimeUnit.SECONDS)
         .build()
+
+internal fun dropIdleConnections() = transport.connectionPool.evictAll()
 
 fun origin(raw: String): String {
     val url = (if ("://" in raw) raw else "https://$raw").toHttpUrl()
@@ -199,6 +202,7 @@ class Account(val data: Obj, private val vault: Vault) {
         get() = user.id
 
     @Volatile private var access = data.str("access_token")
+    @Volatile private var expiresAt = data.optLong("access_expires_at")
     @Volatile var removed = false
     @Volatile var signingOut = false
     val sending = Mutex()
@@ -222,6 +226,16 @@ class Account(val data: Obj, private val vault: Vault) {
             .build()
             .create(Endpoints::class.java)
 
+    suspend fun prepareSocket() {
+        val token = access
+        if (refreshBeforeConnect(expiresAt)) refresh(token)
+    }
+
+    suspend fun refreshSocket(socket: WebSocket) {
+        // A concurrent HTTP request may already have rotated this socket's token.
+        refresh(socket.request().url.queryParameter("token") ?: return)
+    }
+
     fun socket(listener: WebSocketListener): WebSocket {
         val url =
             "$server/api/v1/ws".toHttpUrl().newBuilder().addQueryParameter("token", access).build()
@@ -231,18 +245,30 @@ class Account(val data: Obj, private val vault: Vault) {
     suspend fun persist() =
         withContext(Dispatchers.IO) { lock.withLock { if (!removed) vault.write(key, data) } }
 
+    suspend fun replaceWith(next: Account) {
+        lock.withLock {
+            check(!removed && !signingOut && next.key == key)
+            next.persist()
+            removed = true
+        }
+    }
+
     suspend fun forget() =
         withContext(Dispatchers.IO) {
             lock.withLock {
+                if (removed) return@withLock
                 removed = true
                 vault.write(key, null)
             }
         }
 
-    suspend fun refresh(old: String = access) =
+    private suspend fun refresh(old: String) =
         withContext(Dispatchers.IO) {
             lock.withLock {
-                if (old == access && !removed) {
+                if (old != access || removed) return@withLock
+                // Once the server consumes the refresh token, persist its replacement even
+                // if the screen was closed or the reconnecting socket was cancelled.
+                withContext(NonCancellable) {
                     val updated =
                         Obj(
                             api.send(
@@ -252,9 +278,10 @@ class Account(val data: Obj, private val vault: Vault) {
                                         .toRequestBody(type),
                                 )
                                 .string()
-                        )
+                        ).noteExpiry()
                     for (k in updated.keys()) data.put(k, updated.get(k))
                     gender = user.str("gender")
+                    expiresAt = data.optLong("access_expires_at")
                     access = data.getString("access_token")
                     vault.write(key, data)
                 }
@@ -288,9 +315,10 @@ class Account(val data: Obj, private val vault: Vault) {
         }
 
     suspend fun post(route: String, body: Obj = Obj()) =
-        Obj(request(route, "POST", body).ifBlank { "{}" })
+        withContext(Dispatchers.IO) { Obj(request(route, "POST", body).ifBlank { "{}" }) }
 
-    suspend fun list(route: String) = JSONArray(request(route)).objects()
+    suspend fun list(route: String) =
+        withContext(Dispatchers.IO) { JSONArray(request(route)).objects() }
 
     var avatarRevision by androidx.compose.runtime.mutableIntStateOf(0)
 
