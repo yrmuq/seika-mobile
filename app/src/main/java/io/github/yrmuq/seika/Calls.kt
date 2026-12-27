@@ -57,7 +57,9 @@ class Calls(val hub: Hub) {
     var output by mutableFloatStateOf(1f)
 
     private fun announce() {
-        val local = room?.localParticipant ?: return
+        val r = room ?: return
+        if (r.e2eeManager?.isDataChannelEncryptionEnabled() != true) return
+        val local = r.localParticipant
         val packet = byteArrayOf(if (muted) 1 else 0, if (output == 0f) 1 else 0)
         hub.scope.launch { runCatching { local.publishData(packet, topic = "seika-audio") } }
     }
@@ -75,7 +77,7 @@ class Calls(val hub: Hub) {
     private fun receiveStream(event: RoomEvent.DataReceived) {
         val sender = event.participant ?: return
         val id = sender.identity?.value ?: return
-        if (event.encryptionType !== LivekitModels.Encryption.Type.GCM ||
+        if (event.encryptionType != LivekitModels.Encryption.Type.GCM ||
             event.participantIdentity != id || event.data.size !in 1..1275 ||
             !streamVisible(id) || sender.getTrackPublication(Track.Source.SCREEN_SHARE) == null ||
             sender.getTrackPublication(Track.Source.SCREEN_SHARE_AUDIO) != null

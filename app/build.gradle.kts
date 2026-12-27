@@ -84,6 +84,7 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.4.0")
     implementation("com.squareup.retrofit2:retrofit:3.0.0")
     implementation("io.livekit:livekit-android:2.32.0")
+    implementation("com.google.protobuf:protobuf-java:3.25.9")
     implementation("org.commonmark:commonmark:0.25.0")
     implementation("org.commonmark:commonmark-ext-gfm-strikethrough:0.25.0")
     implementation("org.commonmark:commonmark-ext-gfm-tables:0.25.0")
@@ -102,6 +103,6 @@ dependencies {
 }
 
 configurations.configureEach {
-    // LiveKit ships the full protobuf runtime, which already exposes the lite API.
+    // Use one protobuf runtime for LiveKit packets and Firebase.
     exclude(group = "com.google.protobuf", module = "protobuf-javalite")
 }
