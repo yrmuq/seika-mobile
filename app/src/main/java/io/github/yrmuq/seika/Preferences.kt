@@ -376,7 +376,7 @@ fun Preferences(h: Hub, a: Account, close: () -> Unit) {
                                 },
                             )
                             Heading(
-                                "Seika " + BuildConfig.VERSION_NAME + " · " + BuildConfig.FLAVOR
+                                ctx.applicationInfo.loadLabel(ctx.packageManager).toString() + " " + BuildConfig.VERSION_NAME + " · " + BuildConfig.FLAVOR
                             )
                             Text(a.server)
                             HorizontalDivider()

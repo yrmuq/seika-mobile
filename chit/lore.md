@@ -2,6 +2,9 @@
 
 ## Required Behavior
 
+- Restore the previous composer after editing. Keep the same client ID for each retry and cancel queued sends when deleting a chat.
+- Repair the visible history through its oldest cached message after reconnect. Honor the media preference in notifications and clear account notifications and files on logout.
+
 - Show one bot token on creation or rotation. A missing token prefix means the owner needs to issue a token before using webhooks.
 - Use native Android UI and media APIs to keep lifecycle, permissions and device routing under platform control.
 - Full defaults to WebSocket. Firebase starts only after opt-in. The FOSS flavor excludes Firebase so a distributor can build without it.

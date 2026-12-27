@@ -57,8 +57,22 @@ class Draft(val h: Hub, val a: Account, val chat: String) {
     private var write: Job? = null
     private val slot = "draft/$chat"
 
+    private var original: Obj? = null
+
+    fun startEdit(message: Obj) {
+        if (!loaded || busy) return
+        val before = original ?: data()
+        set(message)
+        original = before
+        edit = message.id
+        save()
+    }
+
+    fun finishEdit() = set(original ?: Obj())
+
     private fun data() =
         json(
+            "original" to original,
             "body" to text,
             "edit" to edit,
             "reply" to reply,
@@ -72,6 +86,7 @@ class Draft(val h: Hub, val a: Account, val chat: String) {
     }
 
     fun set(obj: Obj) {
+        original = obj.optJSONObject("original")
         text = obj.str("body").ifBlank { obj.str("content") }
         reply = obj.str("reply").ifBlank { obj.str("reply_to") }
         edit = obj.str("edit")
@@ -138,7 +153,7 @@ class Draft(val h: Hub, val a: Account, val chat: String) {
             try {
                 write?.join()
                 h.enqueue(a, chat, body)
-                set(Obj())
+                finishEdit()
                 h.listening.stop()
             } finally {
                 busy = false
@@ -156,7 +171,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
     val current = h.selected == id
     val chat = if (current) h.chat else lastChat
     val mic = permission(RECORD_AUDIO)
-    val d = remember { Draft(h, a, id) }
+    val d = remember(a.key, id) { Draft(h, a, id) }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var profile by remember { mutableStateOf(false) }
@@ -299,7 +314,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(filtered, key = { it.id }) { msg -> Bubble(h, a, msg, d) }
-                if (messages.size >= 100)
+                if (current && h.hasOlder && !search)
                     item { TextButton({ h.sync(true) }) { Text(t("Earlier messages")) } }
             }
             val showLatest by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 } }
@@ -350,7 +365,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Tool(Icons.Default.Refresh, "Retry sending") { h.task { h.flush(a, retry = true) } }
+                Tool(Icons.Default.Refresh, "Retry sending") { h.task { h.flush(a, only = row.slot) } }
                 Tool(Icons.Default.Close, "Cancel") { cancel = true }
             }
             if (cancel) Confirm(t("Cancel sending"), { cancel = false }) { h.discard(a, row) }
@@ -364,13 +379,13 @@ fun Conversation(h: Hub, a: Account, id: String) {
                             t("Reply") +
                                 " · " +
                                 messages.find { it.id == d.reply }?.let {
-                                    it.str("title").ifBlank { it.str("body") }
+                                    plainPreview(it.str("title").ifBlank { it.str("body") })
                                 }.orEmpty(),
                         Modifier.weight(1f),
                         maxLines = 1,
                     )
                     Tool(Icons.Default.Close, "Close") {
-                        if (d.edit.isNotEmpty()) d.set(Obj()) else d.reply = ""
+                        if (d.edit.isNotEmpty()) d.finishEdit() else d.reply = ""
                         d.save()
                     }
                 }
@@ -780,7 +795,7 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                                     fontSize = s.metric("preview").sp,
                                 )
                                 Text(
-                                    it.str("text"),
+                                    plainPreview(it.str("text")),
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     fontSize = s.metric("preview").sp,
@@ -908,9 +923,7 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                             text = { Text(t("Edit")) },
                             onClick = {
                                 menu = false
-                                d.set(m)
-                                d.edit = m.id
-                                d.save()
+                                d.startEdit(m)
                             },
                         )
                     if (mine)

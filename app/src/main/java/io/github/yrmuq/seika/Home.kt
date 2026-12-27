@@ -196,7 +196,7 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
                 }
             }
             Spacer(Modifier.width(10.dp))
-            Box(Modifier.weight(1f)) { Heading("Seika") }
+            Box(Modifier.weight(1f)) { Heading(h.app.applicationInfo.loadLabel(h.app.packageManager).toString()) }
             Tool(Icons.Default.Add, "Create") { m.find = true }
             Tool(Icons.Default.Settings, "Settings") { m.settings = true }
         }
@@ -741,7 +741,7 @@ fun Profile(h: Hub, a: Account, c: Obj, close: () -> Unit) {
     fun load() {
         h.task { votes = a.list("chats/$chat/votes") }
     }
-    LaunchedEffect(chat) { if (group && c.str("governance_mode") == "communist") load() }
+    LaunchedEffect(chat, h.votesRevision) { if (group && c.str("governance_mode") == "communist") load() }
     Page(c.title(a.uid), close) {
         for (user in c.items("members") + c.items("bots")) {
             if (!group && user.str("user_id") == a.uid) continue
@@ -828,6 +828,9 @@ fun Profile(h: Hub, a: Account, c: Obj, close: () -> Unit) {
                         h.reload()
                     }
                 }
+                if (v.str("status") != "open" ||
+                    runCatching { !java.time.Instant.parse(v.str("expires_at")).isAfter(java.time.Instant.now()) }.getOrDefault(true)
+                ) continue
                 if (v.items("options").isEmpty())
                     Row {
                         TextButton({ cast(json("approve" to true)) }) {
@@ -843,16 +846,43 @@ fun Profile(h: Hub, a: Account, c: Obj, close: () -> Unit) {
                     }
                 }
             }
-            var confirm by remember { mutableStateOf(false) }
-            TextButton({ confirm = true }) { Text(t("Leave group")) }
-            if (confirm)
-                Confirm(t("Leave group"), { confirm = false }) {
+            val peers = c.items("members").filter { it.str("user_id") != a.uid }
+            val transfer = !shared && c.str("owner_id") == a.uid && peers.isNotEmpty()
+            var action by remember(chat) { mutableStateOf("") }
+            var successor by remember(chat) { mutableStateOf("") }
+            if (transfer) {
+                Text(t("Transfer ownership before leaving the group"))
+                for (member in peers.filter { it.optBoolean("eligible_owner_successor") }) {
+                    TextButton({
+                        successor = member.str("user_id")
+                        action = "transfer"
+                    }) { Text(t("Transfer and leave") + " · " + member.str("display_name")) }
+                }
+                TextButton({ action = "convert_communist" }) { Text(t("Switch to voting and leave")) }
+            } else {
+                TextButton({ action = if (peers.isEmpty()) "delete" else "leave" }) {
+                    Text(t(if (peers.isEmpty()) "Delete group" else "Leave group"))
+                }
+            }
+            if (action.isNotEmpty()) {
+                val choice = action
+                val label = when (choice) {
+                    "transfer" -> t("Transfer and leave") + " · " +
+                        peers.find { it.str("user_id") == successor }?.str("display_name").orEmpty()
+                    "convert_communist" -> t("Switch to voting and leave")
+                    "delete" -> t("Delete group and all its messages?")
+                    else -> t("Leave group")
+                }
+                Confirm(label, { action = "" }) {
                     h.task {
-                        a.post("chats/$chat/leave")
-                        h.open("")
+                        val body = json("action" to choice)
+                        if (choice == "transfer") body.put("new_owner_id", successor)
+                        a.post("chats/$chat/leave", body)
+                        h.clearLocalChats(a, listOf(chat))
                         h.reload()
                     }
                 }
+            }
         }
     }
 }

@@ -26,6 +26,7 @@ class Alerts(val h: Hub) {
     private val app = h.app
     private val nm = app.getSystemService(NotificationManager::class.java)
     private val waiting = mutableMapOf<String, Pair<String, Job>>()
+    private val posted = linkedMapOf<String, String>()
     private val rings = mutableSetOf<String>()
     private val cancelled = linkedSetOf<String>()
 
@@ -35,6 +36,9 @@ class Alerts(val h: Hub) {
         )
         nm.createNotificationChannel(
             NotificationChannel("messages", t("Messages"), NotificationManager.IMPORTANCE_DEFAULT)
+        )
+        nm.createNotificationChannel(
+            NotificationChannel("high", t("High priority"), NotificationManager.IMPORTANCE_HIGH)
         )
         nm.createNotificationChannel(
             NotificationChannel("critical", t("Critical alerts"), NotificationManager.IMPORTANCE_HIGH)
@@ -121,6 +125,21 @@ class Alerts(val h: Hub) {
         return builder.build()
     }
 
+    fun clearAccount(a: Account) {
+        val jobs = synchronized(waiting) {
+            waiting.filterValues { it.first.startsWith(a.key + ":") }.keys.mapNotNull {
+                waiting.remove(it)?.second
+            }
+        }
+        jobs.forEach { it.cancel() }
+        posted.entries.removeAll { it.key.startsWith(a.key + ":") }
+        h.incoming?.takeIf { it.account === a }?.let { cancelCall(a, it.call) }
+        nm.activeNotifications.filter { it.tag?.startsWith(a.key) == true }
+            .forEach { nm.cancel(it.tag, it.id) }
+        File(app.cacheDir, "notify_media").listFiles()?.filter { it.name.startsWith(a.key + "_") }
+            ?.forEach { it.delete() }
+    }
+
     fun dismiss(a: Account, id: String) {
         val chatKey = a.key + ":" + id
         val jobs =
@@ -150,8 +169,11 @@ class Alerts(val h: Hub) {
         pushBody: String = "",
         imageUrl: String = "",
         collapse: String = "",
+        bypassMute: Boolean = false,
     ) {
         if (!h.ready || a.removed || item.isEmpty() || priority == "silent") return
+        val delivery = a.key + ":" + item
+        if (delivery in posted) return
         val critical = priority == "critical"
         val chatKey = a.key + ":" + id
         val isGroupHint = h.active === a && h.chats.find { it.id == id }?.str("kind") == "group"
@@ -168,10 +190,11 @@ class Alerts(val h: Hub) {
                     if (!critical) delay(1400)
                     runCatching {
                         val chat = Obj(a.request("chats/$id"))
-                        if ((!critical && chat.muted()) || chat.optInt("unread_count") == 0)
+                        if ((!(critical && bypassMute) && chat.muted()) || chat.optInt("unread_count") == 0)
                             return@launch
                         val m =
-                            a.list("chats/$id/messages?limit=20").find { it.id == item }
+                            a.list("chats/$id/messages?id=$item&limit=1").find { it.id == item }
+                                ?: a.list("chats/$id/messages?limit=20").find { it.id == item }
                                 ?: return@launch
                         val read =
                             chat
@@ -192,7 +215,7 @@ class Alerts(val h: Hub) {
                         val (headerLine, bodyText) =
                             formatNotificationText(msgTitle, localBody, pushBody, t("Attachment"))
                         val isGroup = chat.str("kind") == "group"
-                        val groupName = chat.str("title").ifBlank { t("Group") }
+                        val groupName = chat.str("name").ifBlank { t("Group") }
                         val displayBody = if (level == 0) bodyText else t("New message")
                         val collapsedBody =
                             if (level == 0) collapseNotificationLine(bodyText)
@@ -210,7 +233,7 @@ class Alerts(val h: Hub) {
                             runCatching { Instant.parse(m.str("created_at")).toEpochMilli() }
                                 .getOrElse { System.currentTimeMillis() }
                         val builder =
-                            Notification.Builder(app, if (critical) "critical" else "messages")
+                            Notification.Builder(app, if (critical) "critical" else if (priority == "high") "high" else "messages")
                                 .setSmallIcon(R.drawable.status)
                                 .setContentTitle(contentTitle)
                                 .setContentText(collapsedBody)
@@ -225,7 +248,7 @@ class Alerts(val h: Hub) {
                                         putString("chat", id)
                                     }
                                 )
-                        if (level < 2) {
+                        if (level < 2) withContext(Dispatchers.IO) {
                             val botId = m.str("sender_bot_id")
                             val userId = m.str("sender_user_id")
                             val avatarPath =
@@ -250,7 +273,7 @@ class Alerts(val h: Hub) {
                                 avatarPath
                                     .takeIf { it.isNotBlank() }
                                     ?.let { path ->
-                                        AvatarCache.loadBytes(app, a, path)
+                                        runCatching { AvatarCache.loadBytes(app, a, path) }.getOrNull()
                                             ?.let { bytes -> circleAvatar(bytes) }
                                     } ?: monogramAvatar(sender)
                             val mediaBytes: ByteArray? =
@@ -264,12 +287,12 @@ class Alerts(val h: Hub) {
                                     val posterUrl = imageUrl.ifBlank { m.str("image_url") }
                                     when {
                                         imageFileId.isNotBlank() ->
-                                            runCatching { a.file(app, imageFileId).readBytes() }
+                                            runCatching { notificationBytes(a.file(app, imageFileId)) }
                                                 .getOrNull()
                                         imageAttId.isNotBlank() ->
-                                            runCatching { a.file(app, imageAttId).readBytes() }
+                                            runCatching { notificationBytes(a.file(app, imageAttId)) }
                                                 .getOrNull()
-                                        posterUrl.isNotBlank() && web(posterUrl) ->
+                                        h.config.flag("external", true) && posterUrl.isNotBlank() && web(posterUrl) ->
                                             runCatching { linkMedia(posterUrl, true, true)?.image }
                                                 .getOrNull()
                                         else -> null
@@ -304,7 +327,7 @@ class Alerts(val h: Hub) {
                                         .setConversationTitle(groupName)
                                 }
                                 val saved =
-                                    mediaBytes?.let { saveNotificationMedia(app, item, it) }
+                                    mediaBytes?.let { saveNotificationMedia(app, a.key + "_" + item, it) }
                                 if (saved != null) {
                                     if (displayBody.isNotBlank()) {
                                         style.addMessage(
@@ -358,7 +381,11 @@ class Alerts(val h: Hub) {
                                 isGroup -> a.key + id
                                 else -> a.key + ":msg:" + item
                             }
+                        coroutineContext.ensureActive()
+                        if (a.removed || delivery in posted) return@launch
                         nm.notify(notifyTag, 2, builder.build())
+                        posted[delivery] = notifyTag
+                        if (posted.size > 512) posted.remove(posted.keys.first())
                     }
                 } finally {
                     val current = coroutineContext[Job]
@@ -444,6 +471,7 @@ class Alerts(val h: Hub) {
                         chat,
                         data.str("message_id"),
                         priority = data.str("priority"),
+                        bypassMute = data.str("bypass_mute") == "true",
                         pushTitle = data.str("title"),
                         pushBody = data.str("body"),
                         imageUrl = data.str("image_url"),
@@ -457,7 +485,7 @@ class Alerts(val h: Hub) {
                     state.str("call_id") != id ||
                         state.items("participants").any { it.str("user_id") == a.uid }
                 )
-                    cancelCall(a, id)
+                    cancelCall(a, id, state.str("call_id") != id)
                 else if (data.str("event") == "call.ringing") {
                     if (Obj(a.request("chats/$chat")).muted()) return@launch
                     val name =
@@ -618,6 +646,12 @@ internal fun isImageAttachment(att: Obj): Boolean {
     if (att.str("content_type").startsWith("image/", true)) return true
     val ext = att.str("filename").substringAfterLast('.', "").lowercase()
     return ext in setOf("png", "jpg", "jpeg", "webp", "gif", "avif", "heic")
+}
+
+private fun notificationBytes(file: File): ByteArray? {
+    val limit = 4 * 1024 * 1024
+    if (file.length() !in 1L..limit.toLong()) return null
+    return file.inputStream().use { it.readNBytes(limit + 1).takeIf { bytes -> bytes.size <= limit } }
 }
 
 private fun decodeNotificationPicture(bytes: ByteArray, maxDim: Int = 1024): Bitmap? =

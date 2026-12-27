@@ -57,6 +57,8 @@ class Hub(val app: Application) {
     var chats by mutableStateOf(emptyList<Obj>())
     var ownBots by mutableStateOf(emptyList<Obj>())
     var selected by mutableStateOf("")
+    var hasOlder by mutableStateOf(false)
+    var votesRevision by mutableIntStateOf(0)
     var messages by mutableStateOf(emptyList<Obj>())
     var incoming by mutableStateOf<Incoming?>(null)
     var error by mutableStateOf("")
@@ -117,6 +119,7 @@ class Hub(val app: Application) {
         }
         open("")
         listJob?.cancel()
+        chatRevision++
         active = a
         chats = emptyList()
         ownBots = emptyList()
@@ -124,6 +127,7 @@ class Hub(val app: Application) {
         if (a != null)
             listJob = task {
                 db.get(a.key, "chats")?.let { chats = JSONArray(it).objects() }
+                listJob = null
                 reload()
             }
     }
@@ -150,11 +154,15 @@ class Hub(val app: Application) {
         disconnect(a)
         runCatching { a.request("push/device?installation_id=${a.key}", "DELETE") }
         runCatching { a.post("auth/logout", json("refresh_token" to a.data.str("refresh_token"))) }
-        a.forget()
+        WorkManager.getInstance(app).cancelUniqueWork("send/${a.key}")
+        a.sending.withLock { a.forget() }
+        alerts.clearAccount(a)
         accounts = accounts - a
         choose(accounts.firstOrNull())
         db.purge(a.key)
         withContext(Dispatchers.IO) {
+            AvatarCache.evictAccount(app, a.key)
+            File(mediaCacheDir(app), a.key).deleteRecursively()
             File(app.filesDir, a.key).deleteRecursively()
             File(app.cacheDir, a.key).deleteRecursively()
         }
@@ -163,6 +171,7 @@ class Hub(val app: Application) {
 
     fun open(id: String) {
         syncJob?.cancel()
+        hasOlder = false
         selected = id
         messages = emptyList()
         lastRead = ""
@@ -176,31 +185,54 @@ class Hub(val app: Application) {
         }
     }
 
+    private var reloadPending = false
+
     fun reload() {
-        val a = active ?: return
-        listJob = task {
-            val generation = ++chatRevision
-            val list = a.list("chats")
-            if (chatRevision != generation) return@task
-            if (active !== a) return@task
-            val incomingById = list.associateBy { it.id }
-            val cleared =
-                chats
-                    .filter { old ->
-                        val latest = incomingById[old.id]
-                        latest == null || old.str("cleared_at") != latest.str("cleared_at")
-                    }
-                    .map { it.id }
-            if (cleared.isNotEmpty()) {
-                clearAlerts(a, cleared)
-                clearLocalChats(a, cleared)
-                if (active !== a || chatRevision != generation) return@task
-            }
-            chats = list
-            ownBots = runCatching { a.list("bots") }.getOrDefault(ownBots)
-            unread = unread + (a.key to list.sumOf { it.unreadBadge() })
-            db.put(Local(a.key, "chats", JSONArray(list).toString()))
+        if (listJob?.isActive == true) {
+            reloadPending = true
+            return
         }
+        reloadPending = false
+        val a = active ?: return
+        listJob?.cancel()
+        val generation = ++chatRevision
+        listJob = task {
+            try {
+                delay(100)
+                reloadPending = false
+                loadChats(a, generation)
+            } finally {
+                if (generation == chatRevision && active === a && reloadPending) {
+                    listJob = null
+                    reload()
+                }
+            }
+        }
+    }
+
+    private suspend fun loadChats(a: Account, generation: Int) {
+        val list = a.list("chats")
+        if (chatRevision != generation) return
+        if (active !== a) return
+        val incomingById = list.associateBy { it.id }
+        val cleared =
+            chats
+                .filter { old ->
+                    val latest = incomingById[old.id]
+                    latest == null || old.str("cleared_at") != latest.str("cleared_at")
+                }
+                .map { it.id }
+        if (cleared.isNotEmpty()) {
+            clearAlerts(a, cleared)
+            clearLocalChats(a, cleared)
+            if (active !== a || chatRevision != generation) return
+        }
+        chats = list
+        val bots = runCatching { a.list("bots") }.getOrDefault(ownBots)
+        if (a !== active || generation != chatRevision) return
+        ownBots = bots
+        unread = unread + (a.key to list.sumOf { it.unreadBadge() })
+        db.put(Local(a.key, "chats", JSONArray(list).toString()))
     }
 
     fun sync(older: Boolean = false) {
@@ -208,16 +240,17 @@ class Hub(val app: Application) {
             return
         }
         val a = active ?: return
-        val before = if (older) messages.firstOrNull()?.id else null
+        val previous = messages
+        val first = previous.firstOrNull()?.id
+        if (older && (first == null || !hasOlder)) return
         syncJob?.cancel()
         syncJob = task {
-            val latest =
+            val result = historyWindow(previous, older) { before ->
                 a.list("chats/$chat/messages?limit=100" + (before?.let { "&before=$it" } ?: ""))
+            }
             if (selected != chat || active !== a) return@task
-            messages =
-                if (older) (latest + messages).distinctBy { it.id }
-                else if (latest.size == 100) messages.filter { it.id < latest.first().id } + latest
-                else latest
+            hasOlder = result.second
+            messages = result.first
             db.put(Local(a.key, "history/$chat", JSONArray(messages.takeLast(250)).toString()))
         }
     }
@@ -270,7 +303,8 @@ class Hub(val app: Application) {
 
     suspend fun enqueue(a: Account, chat: String, draft: Obj) {
         val slot = "out/${System.currentTimeMillis()}/${uuid()}"
-        db.stage(Local(a.key, slot, draft.put("chat", chat).toString()), chat)
+        val restore = draft.remove("original") as? Obj
+        db.stage(Local(a.key, slot, draft.put("chat", chat).toString()), chat, restore?.toString())
         WorkManager.getInstance(app)
             .enqueueUniqueWork(
                 "send/${a.key}",
@@ -299,12 +333,13 @@ class Hub(val app: Application) {
         }
     }
 
-    suspend fun flush(a: Account, retry: Boolean = false) =
-        a.sending.withLock {
-            for (row in db.queue(a.key)) {
-                if (a.removed) break
-                val draft = Obj(row.value)
-                if (!retry && draft.has("failure")) continue
+    suspend fun flush(a: Account, retry: Boolean = false, only: String? = null) {
+        for (row in db.queue(a.key)) {
+            if (only != null && only != row.slot) continue
+            a.sending.withLock {
+                if (a.removed) return
+                val draft = Obj(db.get(a.key, row.slot) ?: return@withLock)
+                if (only == null && !retry && draft.has("failure")) return@withLock
                 draft.remove("failure")
                 try {
                     deliver(a, row, draft)
@@ -319,6 +354,7 @@ class Hub(val app: Application) {
                 }
             }
         }
+    }
 
     private suspend fun deliver(a: Account, row: Local, draft: Obj) {
         val chat = draft.getString("chat")
@@ -341,6 +377,7 @@ class Hub(val app: Application) {
             )
         val body =
             json(
+                "client_id" to row.slot.substringAfterLast('/'),
                 "body" to draft.str("body").ifBlank { draft.str("content") },
                 "attachments" to JSONArray(ids),
                 "shares" to shares,
@@ -449,9 +486,12 @@ class Hub(val app: Application) {
             "call.stop_screen" ->
                 if (calls.owner === a && calls.call == p.str("call_id")) calls.share(null)
             "call.ringing" -> alerts.ring(a, id, p.str("call_id"), p.str("caller_name"))
+            "vote.created", "vote.updated", "vote.resolved" -> {
+                if (current) votesRevision++
+            }
             "call.answered",
             "call.ended" -> {
-                alerts.cancelCall(a, p.str("call_id"))
+                alerts.cancelCall(a, p.str("call_id"), type == "call.ended")
                 if (type == "call.ended" && calls.owner === a && calls.call == p.str("call_id"))
                     task { calls.end() }
             }
@@ -477,7 +517,8 @@ class Hub(val app: Application) {
             "chat.read" -> if (p.str("user_id") == a.uid) alerts.dismiss(a, id)
             "message.created" ->
                 if (p.str("sender_user_id") != a.uid && p.optJSONObject("call_history") == null) {
-                    alerts.message(a, id, p.id)
+                    alerts.message(a, id, p.id, priority = p.str("priority"),
+                        collapse = p.str("collapse"), bypassMute = p.optBoolean("bypass_mute"))
                 }
         }
         if (a === active) {
@@ -487,6 +528,28 @@ class Hub(val app: Application) {
             task {
                 unread = unread + (a.key to a.list("chats").sumOf { it.unreadBadge() })
             }
+    }
+}
+
+// Rebuild the visible window up to the oldest cached ID, including any offline gap.
+internal suspend fun historyWindow(
+    previous: List<Obj>,
+    older: Boolean,
+    page: suspend (String?) -> List<Obj>,
+): Pair<List<Obj>, Boolean> {
+    val boundary = previous.firstOrNull()?.id
+    var before = if (older) boundary else null
+    val pages = ArrayDeque<List<Obj>>()
+    if (older) pages.addFirst(previous)
+    while (true) {
+        val batch = page(before)
+        val first = batch.firstOrNull()?.id
+        check(before == null || first == null || first < before)
+        pages.addFirst(batch)
+        if (older || batch.size < 100 || boundary == null || first == null || first <= boundary) {
+            return pages.flatten().distinctBy { it.id } to (batch.size == 100)
+        }
+        before = first
     }
 }
 

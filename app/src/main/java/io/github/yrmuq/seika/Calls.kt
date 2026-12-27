@@ -101,7 +101,7 @@ class Calls(val hub: Hub) {
             }
             hub.listening.stop()
             hub.recorder.stop(true)
-            incoming?.let { hub.alerts.cancelCall(a, it.call) }
+            incoming?.let { hub.alerts.cancelCall(a, it.call, false) }
             if (hub.active !== a) hub.choose(a)
             if (hub.selected != id) hub.open(id)
             started = java.time.Instant.now()

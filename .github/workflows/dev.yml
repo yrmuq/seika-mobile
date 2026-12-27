@@ -24,6 +24,7 @@ jobs:
   plan:
     runs-on: ubuntu-24.04
     outputs:
+      version: ${{ steps.number.outputs.version }}
       revision: ${{ steps.plan.outputs.revision }}
       targets: ${{ steps.plan.outputs.targets }}
     steps:
@@ -41,6 +42,11 @@ jobs:
         env:
           MODE: ${{ github.event_name == 'pull_request' && 'check' || 'dev' }}
         run: python3 shared-ci/ci/project.py plan
+      - id: number
+        if: steps.plan.outputs.targets != '[]' && github.ref == 'refs/heads/dev'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -c 'import sys; sys.path.insert(0,"shared-ci/ci"); from release import development_version; from project import output; output(version=development_version())'
   apk:
     needs: plan
     if: needs.plan.outputs.targets != '[]'
@@ -70,6 +76,7 @@ jobs:
       - run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
       - run: python3 shared-ci/ci/project.py run check apk
         env:
+          DEV_VERSION: ${{ needs.plan.outputs.version }}
           FOSS: ${{ inputs.include_foss || (github.event_name == 'push' && contains(github.event.head_commit.message, '[include-foss]')) }}
       - id: hash
         run: echo "value=$(cd dist && sha256sum -- *.apk | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -156,14 +163,18 @@ jobs:
           path: dist
       - env:
           GH_TOKEN: ${{ github.token }}
+          DEV_VERSION: ${{ needs.plan.outputs.version }}
           FOSS: ${{ inputs.include_foss || (github.event_name == 'push' && contains(github.event.head_commit.message, '[include-foss]')) }}
         run: |
           python3 -I - <<'PY'
           import os, sys
           sys.path.insert(0,'shared-ci/ci')
-          from assets import dev, read
+          from pathlib import Path
+          from assets import dev, dev_names, read
           project = read()
           if os.environ['FOSS'] == 'true':
               project['assets'].append('Seika-foss-arm64-v8a.apk')
+          for old, new in zip(project['assets'], dev_names(project, os.environ['DEV_VERSION'])):
+              Path('dist', old).rename(Path('dist', new))
           dev(project, 'upload')
           PY

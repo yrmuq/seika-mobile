@@ -357,7 +357,7 @@ fun Login(h: Hub, m: MobileModel) {
         verticalArrangement = Arrangement.spacedBy(15.dp, Alignment.CenterVertically),
     ) {
         Image(androidx.compose.ui.res.painterResource(R.drawable.seika), null, Modifier.size(76.dp))
-        Heading("Seika")
+        Heading(h.app.applicationInfo.loadLabel(h.app.packageManager).toString())
         val step = challenge
         if (step == null) {
             Form(host, "Server") { host = it }

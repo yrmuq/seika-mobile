@@ -9,6 +9,22 @@ import org.junit.Test
 
 class ClientTest {
     @Test
+    fun historyRepairsOfflineGapAndDropsStaleRows() = kotlinx.coroutines.runBlocking {
+        fun message(i: Int) = json("id" to i.toString().padStart(4, '0'), "body" to "new")
+        val remote = (1..321).filter { it != 7 }.map(::message)
+        val old = (1..100).map { message(it).put("body", "old") }
+        val (fresh, more) = historyWindow(old, false) { cursor ->
+            remote.filter { cursor == null || it.id < cursor }.takeLast(100)
+        }
+        assertEquals(remote.map { it.id }, fresh.map { it.id })
+        assertEquals("new", fresh.first().str("body"))
+        assertFalse(more)
+        val (end, older) = historyWindow(remote.takeLast(100), true) { emptyList() }
+        assertEquals(100, end.size)
+        assertFalse(older)
+    }
+
+    @Test
     fun queuedFailureClassification() {
         fun http(code: Int) =
             retrofit2.HttpException(retrofit2.Response.error<Any>(code, "".toResponseBody()))

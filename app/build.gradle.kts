@@ -9,6 +9,7 @@ android {
     compileSdk = 37
     defaultConfig {
         applicationId = namespace
+        manifestPlaceholders["appLabel"] = "Seika"
         minSdk = 34
         targetSdk = 37
         versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toInt() ?: 1
@@ -27,6 +28,7 @@ android {
         create("dev") {
             initWith(getByName("release"))
             applicationIdSuffix = ".dev"
+            manifestPlaceholders["appLabel"] = "Seika dev"
             matchingFallbacks += "release"
         }
         debug { applicationIdSuffix = ".debug" }
@@ -54,6 +56,11 @@ android {
         resources.excludes +=
             setOf("META-INF/INDEX.LIST", "META-INF/DEPENDENCIES") + nonRuEmojiResources
     }
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("dev")) { variant ->
+    val version = providers.environmentVariable("DEV_VERSION").orElse("0.0.0-dev.local")
+    variant.outputs.forEach { it.versionName.set(version) }
 }
 
 dependencies {

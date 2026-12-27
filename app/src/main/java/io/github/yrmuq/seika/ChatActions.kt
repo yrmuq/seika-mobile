@@ -1,6 +1,10 @@
 package io.github.yrmuq.seika
 
 import androidx.activity.compose.BackHandler
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -345,13 +349,15 @@ internal fun RowScope.SelectionBar(
             else -> deleting = true
         }
     }
+    val queued by remember(a.key) { h.db.pending(a.key) }.collectAsState(emptyList())
+    val outgoing = queued.count { row -> selected.any { it.id == Obj(row.value).str("chat") } }
     if (deleting)
         Confirm(
             t(
                 if (selected.any { it.str("kind") == "group" })
                     "Delete selected chats and leave selected groups?"
                 else "Delete selected chats for yourself?"
-            ),
+            ) + if (outgoing > 0) "\n" + t("Pending messages to cancel") + " · $outgoing" else "",
             { deleting = false },
         ) {
             apply("delete")
@@ -366,7 +372,12 @@ internal suspend fun Hub.chatAction(
 ) {
     val body = json("action" to action, "chat_ids" to JSONArray(ids))
     if (action == "mute") body.put("seconds", seconds)
-    a.post("chats/actions", body)
+    if (action == "delete") {
+        a.sending.withLock {
+            a.post("chats/actions", body)
+            cancelQueued(a, ids)
+        }
+    } else a.post("chats/actions", body)
     if (action == "delete" || (action == "mute" && seconds != 0)) clearAlerts(a, ids)
     if (action == "delete") clearLocalChats(a, ids)
     if (active === a) reload()
@@ -379,7 +390,20 @@ internal fun Hub.clearAlerts(a: Account, ids: List<String>) {
         ?.let { alerts.cancelCall(a, it.call, permanent = false) }
 }
 
+internal suspend fun Hub.cancelQueued(a: Account, ids: List<String>) {
+    val removed = db.removeOutgoing(a.key, ids)
+    withContext(Dispatchers.IO) {
+        for (row in removed) {
+            for (file in Obj(row.value).items("attachments")) {
+                val path = file.str("local")
+                if (path.isNotBlank() && isInsideStaging(File(path), staging(a))) File(path).delete()
+            }
+        }
+    }
+}
+
 internal suspend fun Hub.clearLocalChats(a: Account, ids: List<String>) {
+    a.sending.withLock { cancelQueued(a, ids) }
     if (active === a) {
         if (selected in ids) open("")
         chats = chats.filterNot { it.id in ids }

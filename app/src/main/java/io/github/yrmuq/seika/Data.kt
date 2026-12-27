@@ -90,9 +90,17 @@ interface Cache {
     fun pending(account: String): kotlinx.coroutines.flow.Flow<List<Local>>
 
     @androidx.room.Transaction
-    suspend fun stage(row: Local, chat: String) {
+    suspend fun removeOutgoing(account: String, chats: List<String>): List<Local> {
+        val removed = queue(account).filter { Obj(it.value).str("chat") in chats }
+        removed.forEach { delete(account, it.slot) }
+        return removed
+    }
+
+    @androidx.room.Transaction
+    suspend fun stage(row: Local, chat: String, restore: String?) {
         put(row)
-        delete(row.account, "draft/$chat")
+        if (restore == null) delete(row.account, "draft/$chat")
+        else put(Local(row.account, "draft/$chat", restore))
     }
 }
 
@@ -359,7 +367,7 @@ class Account(val data: Obj, private val vault: Vault) {
                         }
                     }
                 }
-                check(tmp.renameTo(target))
+                check(!removed && tmp.renameTo(target))
                 target
             } finally {
                 tmp.delete()
