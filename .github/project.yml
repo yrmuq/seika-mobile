@@ -1,4 +1,4 @@
-# Generic artifact contract until the shared CI has a standalone Android profile.
+# shortcut: use the generic contract until shared Android supports separate ARM64 Full and FOSS packages.
 profile: library
 name: Seika
 id: io.github.yrmuq.seika
