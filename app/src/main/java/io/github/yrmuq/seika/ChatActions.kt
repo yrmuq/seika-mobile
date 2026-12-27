@@ -79,8 +79,8 @@ internal fun SegmentedPill(
     onSelect: (Int) -> Unit,
 ) {
     val s = LocalContext.current.hub.config
-    val surface = MaterialTheme.colorScheme.surfaceContainerHigh
-    val pill = MaterialTheme.colorScheme.primaryContainer
+    val surface = MaterialTheme.colorScheme.surfaceContainer
+    val pill = MaterialTheme.colorScheme.primary
     val count = labels.size.coerceAtLeast(1)
     Box(
         modifier
@@ -117,10 +117,11 @@ internal fun SegmentedPill(
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                    letterSpacing = (-.2).sp,
                     color =
-                        if (active) MaterialTheme.colorScheme.onPrimaryContainer
-                        else MaterialTheme.colorScheme.onSurface,
+                        if (active) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -133,6 +134,8 @@ internal fun SearchPill(
     change: (String) -> Unit,
     autofocus: Boolean = true,
     modifier: Modifier = Modifier.padding(12.dp, 6.dp),
+    placeholder: String = "Search",
+    onFocus: (Boolean) -> Unit = {},
     close: (() -> Unit)? = null,
 ) {
     val s = LocalContext.current.hub.config
@@ -140,14 +143,23 @@ internal fun SearchPill(
     val keyboard = LocalSoftwareKeyboardController.current
     val currentClose by rememberUpdatedState(close)
     val scheme = MaterialTheme.colorScheme
-    Row(
+    var focused by remember { mutableStateOf(false) }
+    val font = (s.metric("tab") + 2).sp
+    BasicTextField(
+        value,
+        change,
         modifier
             .fillMaxWidth()
             .height(s.metric("tabs_height").dp)
             .clip(CircleShape)
-            .background(scheme.surfaceContainerHigh)
-            .padding(horizontal = 14.dp)
-            .pointerInput(Unit) {
+            .background(scheme.surfaceContainer)
+            .then(if (focused) Modifier.border(2.dp, scheme.primary, CircleShape) else Modifier)
+            .focusRequester(focus)
+            .onFocusChanged {
+                focused = it.isFocused
+                onFocus(it.isFocused)
+            }
+            .pointerInput(close != null) {
                 if (currentClose == null) return@pointerInput
                 var drag = 0f
                 detectVerticalDragGestures(
@@ -158,28 +170,38 @@ internal fun SearchPill(
                     drag += dy
                 }
             },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(Icons.Default.Search, null, Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (value.isEmpty())
-                Text(
-                    t("Search"),
-                    color = scheme.onSurfaceVariant,
-                    fontSize = s.metric("tab").sp,
-                    maxLines = 1,
-                )
-            BasicTextField(
-                value,
-                change,
-                Modifier.fillMaxWidth().focusRequester(focus),
-                singleLine = true,
-                textStyle = TextStyle(color = scheme.onSurface, fontSize = s.metric("tab").sp),
-                cursorBrush = SolidColor(scheme.primary),
-            )
-        }
-    }
+        textStyle = LocalTextStyle.current.copy(
+            color = scheme.onSurface,
+            fontSize = font,
+            fontWeight = FontWeight.Medium,
+        ),
+        singleLine = true,
+        cursorBrush = SolidColor(scheme.primary),
+        decorationBox = { input ->
+            Row(
+                Modifier.fillMaxSize().padding(start = 15.dp, end = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(Icons.Default.Search, null, Modifier.size(21.dp), tint = scheme.onSurfaceVariant)
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty())
+                        Text(
+                            t(placeholder),
+                            color = scheme.onSurfaceVariant,
+                            fontSize = font,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    input()
+                }
+                if (value.isNotEmpty())
+                    IconButton({ change("") }) {
+                        Icon(Icons.Default.Close, t("Clear search"), Modifier.size(19.dp))
+                    }
+            }
+        },
+    )
     LaunchedEffect(autofocus) {
         if (autofocus) {
             focus.requestFocus()
@@ -208,6 +230,7 @@ internal fun BotField(value: String, label: String, attempt: Int, change: (Strin
         Modifier.fillMaxWidth(),
         singleLine = true,
         label = { Text(t(label)) },
+        shape = MaterialTheme.shapes.medium,
         colors =
             OutlinedTextFieldDefaults.colors(
                 focusedBorderColor =
@@ -279,12 +302,17 @@ internal fun ShareCard(h: Hub, a: Account, messageId: String, card: Obj) {
                         }
                     },
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    modifier = Modifier.height(34.dp),
+                    modifier = Modifier.heightIn(min = 44.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = scheme.softAccent,
+                        contentColor = scheme.onSoftAccent,
+                    ),
                 ) {
                     Text(
                         t(if (isGroup && !alreadyMember) "Join" else "Open"),
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

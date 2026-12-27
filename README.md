@@ -75,6 +75,7 @@ See the [server configuration notes](https://github.com/yrmuq/seika-server/blob/
 
 Component | Upstream | License | Integration Details
 --- | --- | --- | ---
+Manrope | [googlefonts/manrope](https://github.com/googlefonts/manrope) | OFL-1.1 | Local typeface for chat and settings screens.
 AndroidX | [androidx/androidx](https://github.com/androidx/androidx) | Apache-2.0 | Compose, Room, WorkManager, Telecom, DataStore and biometrics
 Protocol Buffers | [protocolbuffers/protobuf](https://github.com/protocolbuffers/protobuf) | BSD-3-Clause | LiveKit data packets and serialization
 LiveKit Android | [livekit/client-sdk-android](https://github.com/livekit/client-sdk-android) | Apache-2.0 | Calls and media

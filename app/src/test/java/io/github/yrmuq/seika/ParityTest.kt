@@ -202,6 +202,10 @@ class ParityTest {
         assertEquals("today at 00:01", relativeStamp("2025-12-31T23:01:00Z", today, zone))
         assertEquals("yesterday at 23:59", relativeStamp("2025-12-31T22:59:00Z", today, zone))
         assertEquals("30.12.2025 at 23:59", relativeStamp("2025-12-30T22:59:00Z", today, zone))
+        assertEquals("00:01", chatStamp("2025-12-31T23:01:00Z", today, zone))
+        assertEquals("yesterday", chatStamp("2025-12-31T22:59:00Z", today, zone))
+        assertEquals("30.12.25", chatStamp("2025-12-30T22:59:00Z", today, zone))
+        assertEquals("", chatStamp("invalid", today, zone))
         assertEquals("", relativeStamp("invalid", today, zone))
     }
 

@@ -18,7 +18,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -320,7 +319,7 @@ private fun Banner(
                 Modifier.heightIn(min = height.dp).let {
                     if (fullWidth) it.fillMaxWidth() else it
                 })
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(if (compact) 7.dp else 13.dp))
             .background(bg)
             .clickable { runCatching { open.openUri(url) } }
             .padding(
@@ -373,7 +372,7 @@ private fun CardImage(media: LinkMedia?, url: String) {
             Modifier.width(288.dp)
                 .heightIn(max = 232.dp)
                 .padding(vertical = 4.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .clickable { runCatching { open.openUri(url) } },
             contentScale = ContentScale.Fit,
         )
@@ -414,16 +413,26 @@ private fun CopyIconButton(text: String, modifier: Modifier = Modifier) {
             if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
             t("Copy"),
             Modifier.size(16.dp),
-            tint = if (copied) Green else LocalContentColor.current,
+            tint = if (copied)
+                MaterialTheme.colorScheme.callGreen.readableOn(
+                    MaterialTheme.colorScheme.tertiaryContainer,
+                    LocalContentColor.current,
+                )
+            else LocalContentColor.current,
         )
     }
 }
 
 @Composable
-fun Formatted(h: Hub, raw: String, allowSpoilers: Boolean = true) {
+fun Formatted(
+    h: Hub,
+    raw: String,
+    allowSpoilers: Boolean = true,
+    background: Color = MaterialTheme.colorScheme.tertiaryContainer,
+) {
     val parts = remember(raw, allowSpoilers) { splitRich(raw, allowSpoilers) }
     if (parts == null) {
-        FormattedBlock(h, raw)
+        FormattedBlock(h, raw, background)
         return
     }
     val font = h.config.metric("message")
@@ -433,16 +442,16 @@ fun Formatted(h: Hub, raw: String, allowSpoilers: Boolean = true) {
             when (part) {
                 is RichSegment.Plain -> {
                     val chunk = part.text.trim()
-                    if (chunk.isNotEmpty()) FormattedBlock(h, chunk)
+                    if (chunk.isNotEmpty()) FormattedBlock(h, chunk, background)
                 }
                 is RichSegment.Spoiler -> {
                     var expanded by remember(raw, idx) { mutableStateOf(false) }
                     val label = part.title.ifBlank { t("Spoiler") }
                     Surface(
                         Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(13.dp))
                             .clickable { expanded = !expanded },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(13.dp),
                         color = MaterialTheme.colorScheme.tertiaryContainer,
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     ) {
@@ -475,7 +484,7 @@ fun Formatted(h: Hub, raw: String, allowSpoilers: Boolean = true) {
                         )
                     Surface(
                         Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(13.dp),
                         color = attachBg,
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     ) {
@@ -571,7 +580,7 @@ fun Formatted(h: Hub, raw: String, allowSpoilers: Boolean = true) {
                 is RichSegment.Code -> {
                     Surface(
                         Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(13.dp),
                         color = MaterialTheme.colorScheme.tertiaryContainer,
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     ) {
@@ -601,19 +610,22 @@ fun Formatted(h: Hub, raw: String, allowSpoilers: Boolean = true) {
 }
 
 @Composable
-private fun FormattedBlock(h: Hub, raw: String) {
+private fun FormattedBlock(h: Hub, raw: String, background: Color) {
     val tone = LocalContentColor.current
     val attachBg = MaterialTheme.colorScheme.tertiaryContainer
     val attachFg = MaterialTheme.colorScheme.onTertiaryContainer
+    val accent = MaterialTheme.colorScheme.onSoftAccent
+    val linkColor = accent.readableOn(background, tone)
+    val quoteLink = accent.readableOn(attachBg, attachFg)
     val open = LocalUriHandler.current
     val (styled, images, links) =
-        remember(raw, tone, attachBg, attachFg, h.config.metric("code"), open) {
+        remember(raw, linkColor, quoteLink, attachBg, attachFg, h.config.metric("code"), open) {
             val doc = Jsoup.parseBodyFragment(html.render(md.parse(raw)))
             val urls = mutableListOf<String>()
             val pictures = mutableListOf<String>()
             val code = h.config.metric("code").sp
             val rich = buildAnnotatedString {
-                fun AnnotatedString.Builder.link(url: String, title: String?) {
+                fun AnnotatedString.Builder.link(url: String, title: String?, quoted: Boolean = false) {
                     if (!web(url)) {
                         append(title ?: url)
                         return
@@ -634,9 +646,7 @@ private fun FormattedBlock(h: Hub, raw: String) {
                         SpanStyle(
                             fontWeight = FontWeight.Bold,
                             textDecoration = TextDecoration.Underline,
-                            color =
-                                if (tone.luminance() > .5f) Color(0xff9edbff)
-                                else Color(0xff064b9e),
+                            color = if (quoted) quoteLink else linkColor,
                         )
                     withLink(
                         LinkAnnotation.Clickable(url, TextLinkStyles(style)) {
@@ -692,7 +702,10 @@ private fun FormattedBlock(h: Hub, raw: String) {
                             "audio",
                             "form" -> return
                             "a" -> {
-                                link(node.attr("href"), node.text())
+                                link(
+                                    node.attr("href"), node.text(),
+                                    node.parents().any { it.normalName() == "blockquote" },
+                                )
                                 return
                             }
                             "img" -> {
@@ -807,10 +820,19 @@ private fun FormattedBlock(h: Hub, raw: String) {
                         }
                 }
                 .toMap()
-        if (styled.isNotBlank()) Text(styled, fontSize = font.sp, inlineContent = inline)
+        if (styled.isNotBlank())
+            Text(
+                styled,
+                color = tone,
+                fontSize = font.sp,
+                lineHeight = 1.44.em,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = (-.01).em,
+                inlineContent = inline,
+            )
         if (only != null) CardImage(card, only)
     }
     if (!allow && (only != null || images.isNotEmpty()))
-        TextButton({ consent = true }) { Text(t("Load image")) }
+        TextButton({ consent = true }) { Text(t("Load image"), color = linkColor) }
     images.forEach { url -> loaded(url, allow, true, true)?.image?.let { Picture(it) } }
 }

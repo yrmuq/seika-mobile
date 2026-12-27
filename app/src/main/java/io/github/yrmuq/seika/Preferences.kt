@@ -12,12 +12,16 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.input.*
@@ -30,9 +34,17 @@ import kotlinx.coroutines.*
 
 @Composable
 fun Toggle(s: Settings, k: String, label: String, default: Boolean = false) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(t(label), Modifier.weight(1f))
-        Switch(s.flag(k, default), { s[k] = it.toString() })
+    val enabled = s.flag(k, default)
+    Row(
+        Modifier.fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(MaterialTheme.shapes.small)
+            .toggleable(value = enabled, role = Role.Switch) { s[k] = it.toString() },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(t(label), Modifier.weight(1f), fontWeight = FontWeight.Medium)
+        Switch(enabled, onCheckedChange = null)
     }
 }
 
@@ -47,16 +59,41 @@ fun Choice(
     change: (String) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(t(label), Modifier.weight(1f))
-        Box {
-            TextButton({ menu = true }) {
-                Text(t(options[v] ?: emptyLabel))
-                Icon(Icons.Default.ArrowDropDown, null)
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(t(label), Modifier.weight(1f), fontWeight = FontWeight.Medium)
+        Box(Modifier.widthIn(max = 168.dp)) {
+            TextButton(
+                { menu = true },
+                shape = MaterialTheme.shapes.small,
+                colors = ButtonDefaults.textButtonColors(
+                    containerColor = scheme.surfaceContainer,
+                    contentColor = scheme.onSurface,
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    t(options[v] ?: emptyLabel),
+                    Modifier.weight(1f, fill = false),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Default.ExpandMore, null, Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
             }
             DropdownMenu(menu, { menu = false }) {
                 for ((id, name) in options) DropdownMenuItem(
-                    text = { Text(t(name)) },
+                    text = {
+                        Text(
+                            t(name),
+                            fontWeight = if (id == v) FontWeight.Bold else FontWeight.Medium,
+                            color = if (id == v) scheme.onSoftAccent else scheme.onSurface,
+                        )
+                    },
                     onClick = {
                         menu = false
                         change(id)
@@ -78,9 +115,9 @@ fun Range(
     update: () -> Unit = {},
 ) {
     val v = s.number(k, init)
-    Row {
-        Text(t(label), Modifier.weight(1f))
-        Text("$v$suffix")
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(t(label), Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+        Text("$v$suffix", color = MaterialTheme.colorScheme.onSoftAccent, fontWeight = FontWeight.Bold)
     }
     Slider(
         v.toFloat(),
@@ -97,47 +134,82 @@ fun Preferences(h: Hub, a: Account, close: () -> Unit) {
     val s = h.config
     val ctx = LocalContext.current
     var tab by remember { mutableStateOf("") }
+    val scheme = MaterialTheme.colorScheme
     val sections =
         linkedMapOf(
-            "General" to Icons.Default.Settings,
-            "Appearance" to Icons.Default.Palette,
-            "Sound" to Icons.Default.VolumeUp,
-            "Camera" to Icons.Default.Videocam,
-            "Notifications" to Icons.Default.Notifications,
-            "Security" to Icons.Default.Lock,
-            "Storage" to Icons.Default.Storage,
-            "About" to Icons.Default.Info,
+            "General" to Icons.Outlined.Settings,
+            "Appearance" to Icons.Outlined.Palette,
+            "Sound" to Icons.Outlined.VolumeUp,
+            "Camera" to Icons.Outlined.Videocam,
+            "Notifications" to Icons.Outlined.Notifications,
+            "Security" to Icons.Outlined.Lock,
+            "Storage" to Icons.Outlined.Storage,
+            "About" to Icons.Outlined.Info,
         )
-    if (s.flag("dev")) sections["Dev"] = Icons.Default.Build
+    if (s.flag("dev")) sections["Dev"] = Icons.Outlined.Build
     fun back() {
         if (tab == "") close() else tab = ""
     }
     BackHandler { back() }
     SlidingPages(tab) { section ->
-        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Tool(Icons.Default.KeyboardArrowLeft, "Back") { back() }
-                Heading(t(section.ifBlank { "Settings" }))
-            }
-            if (section == "") {
-                Column(
-                    Modifier.widthIn(max = s.metric("settings_width").dp)
-                        .fillMaxWidth()
-                        .elasticScroll()
-                ) {
+        Column(
+            Modifier.fillMaxSize().background(if (section.isEmpty()) scheme.surface else scheme.background),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            PageHeader(t(section.ifBlank { "Settings" }), ::back)
+            val page = Modifier.widthIn(max = s.metric("settings_width").dp).fillMaxWidth().elasticScroll()
+            if (section.isEmpty()) {
+                Column(page.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
+                            .clickable { tab = "General" }.padding(12.dp, 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        val name = a.user.str("display_name")
+                        val login = a.user.str("username")
+                        Avatar(a, a.user, name, (s.metric("profile_avatar") * .8f).roundToInt())
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontSize = (s.metric("menu") + 3).sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (login.isNotBlank())
+                                Text("@$login", color = scheme.onSurfaceVariant, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = scheme.outlineVariant)
                     for ((title, icon) in sections) {
-                        ListItem(
-                            headlineContent = { Text(t(title), fontSize = s.metric("menu").sp) },
-                            leadingContent = { Icon(icon, null) },
-                            modifier = Modifier.clickable { tab = title },
-                        )
+                        if (title == "Notifications" || title == "About")
+                            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = scheme.outlineVariant)
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 58.dp)
+                                .clip(MaterialTheme.shapes.medium)
+                                .clickable { tab = title }.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Icon(
+                                icon,
+                                null,
+                                Modifier.size(38.dp)
+                                    .background(scheme.softAccent, MaterialTheme.shapes.small)
+                                    .padding(8.dp),
+                                tint = scheme.onSoftAccent,
+                            )
+                            Text(t(title), fontSize = s.metric("menu").sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             } else
                 Column(
-                    Modifier.widthIn(max = s.metric("settings_width").dp)
-                        .fillMaxWidth()
-                        .elasticScroll()
+                    page.padding(14.dp)
+                        .background(scheme.surface, MaterialTheme.shapes.large)
+                        .border(1.dp, scheme.outlineVariant, MaterialTheme.shapes.large)
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -203,6 +275,7 @@ fun Preferences(h: Hub, a: Account, close: () -> Unit) {
                                 }) {
                                     Text(t("Save"))
                                 }
+                            HorizontalDivider(color = scheme.outlineVariant)
                             Choice(
                                 "Language",
                                 s["language"],
@@ -216,7 +289,7 @@ fun Preferences(h: Hub, a: Account, close: () -> Unit) {
                             Toggle(s, "screenAudio", "Share device audio")
                             Toggle(s, "next", "Play next voice message", true)
                             var confirm by remember { mutableStateOf(false) }
-                            TextButton({ confirm = true }) { Text(t("Sign out"), color = Red) }
+                            TextButton({ confirm = true }) { Text(t("Sign out"), color = scheme.error) }
                             if (confirm)
                                 Confirm(t("Sign out"), { confirm = false }) {
                                     close()
@@ -224,6 +297,7 @@ fun Preferences(h: Hub, a: Account, close: () -> Unit) {
                                 }
                         }
                         "Appearance" -> {
+                            PalettePreview()
                             Choice(
                                 "Theme",
                                 s["theme"],
@@ -231,15 +305,16 @@ fun Preferences(h: Hub, a: Account, close: () -> Unit) {
                             ) {
                                 s["theme"] = it
                             }
-                            Choice(
-                                "Preview lines",
-                                s["preview_lines"].ifBlank { "1" },
-                                mapOf("1" to "1", "2" to "2", "3" to "3", "4" to "4"),
-                            ) {
-                                s["preview_lines"] = it
-                            }
+                            Text(t("Preview lines"), fontWeight = FontWeight.SemiBold)
+                            SegmentedPill(
+                                listOf("1", "2", "3", "4"),
+                                s.number("preview_lines", 1).coerceIn(1, 4) - 1,
+                            ) { s["preview_lines"] = (it + 1).toString() }
                             Toggle(s, "material", "Material You")
-                            if (!s.flag("material")) ThemeColors(s)
+                            if (!s.flag("material")) {
+                                HorizontalDivider(color = scheme.outlineVariant)
+                                ThemeColors(s)
+                            }
                         }
                         "Sound" -> {
                             Toggle(s, "cues", "Call sounds", true)
@@ -467,7 +542,7 @@ fun Developer(h: Hub) {
                 Modifier.width(50.dp),
                 singleLine = true,
                 textStyle =
-                    TextStyle(
+                    LocalTextStyle.current.copy(
                         color = LocalContentColor.current,
                         fontSize = 18.sp,
                         textAlign = TextAlign.End,

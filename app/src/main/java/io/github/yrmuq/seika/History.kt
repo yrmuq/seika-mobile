@@ -17,6 +17,16 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.*
 
+internal fun chatStamp(raw: String, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): String =
+    runCatching {
+        val local = Instant.parse(raw).atZone(zone)
+        when (local.toLocalDate()) {
+            today -> local.format(DateTimeFormatter.ofPattern("HH:mm"))
+            today.minusDays(1) -> t("yesterday")
+            else -> local.format(DateTimeFormatter.ofPattern(if (local.year == today.year) "dd.MM" else "dd.MM.yy"))
+        }
+    }.getOrDefault("")
+
 fun relativeStamp(raw: String, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): String =
     runCatching {
         val local = Instant.parse(raw).atZone(zone)
@@ -109,10 +119,13 @@ fun History(s: Settings, c: Obj, uid: String, group: Boolean) {
             } while (isActive)
         }
     val date = relativeStamp(c.str("started_at"), LocalToday.current)
+    val scheme = MaterialTheme.colorScheme
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = MaterialTheme.shapes.large,
+            color = scheme.surface,
+            contentColor = scheme.onSurface,
+            border = BorderStroke(1.dp, scheme.outlineVariant),
         ) {
             Row(
                 Modifier.padding(s.metric("card_padding").dp),
@@ -125,13 +138,17 @@ fun History(s: Settings, c: Obj, uid: String, group: Boolean) {
                     Modifier.size(20.dp),
                     tint =
                         when {
-                            active -> Green
-                            c.optBoolean("answered") -> LocalContentColor.current
-                            else -> Red
+                            active -> scheme.callGreen
+                            c.optBoolean("answered") -> scheme.onSoftAccent
+                            else -> scheme.callRed
                         },
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(historyLabel(c, uid, group), fontSize = s.metric("message").sp)
+                    Text(
+                        historyLabel(c, uid, group),
+                        fontSize = s.metric("message").sp,
+                        fontWeight = FontWeight.Bold,
+                    )
                     Text(
                         listOf(c.str("name"), date, duration)
                             .filter { it.isNotBlank() }

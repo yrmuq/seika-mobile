@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Settings as SettingsOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -25,6 +26,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.input.*
@@ -103,7 +106,7 @@ fun Avatar(a: Account, item: Obj?, title: String, size: Int) {
     Box(
         Modifier.size(size.dp)
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.secondaryContainer),
+            .background(MaterialTheme.colorScheme.softAccent),
         contentAlignment = Alignment.Center,
     ) {
         if (bitmap != null)
@@ -116,29 +119,44 @@ fun Avatar(a: Account, item: Obj?, title: String, size: Int) {
             )
         else
             Text(
-                title.take(1).uppercase(),
-                fontSize = (size * 0.44).sp,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                if (title.isBlank()) "" else String(Character.toChars(title.codePointAt(0))).uppercase(),
+                fontSize = (size * 0.42).sp,
+                lineHeight = (size * 0.52).sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                color = MaterialTheme.colorScheme.onSoftAccent,
             )
     }
 }
 
 @Composable
 fun Home(h: Hub, a: Account, m: MobileModel) {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+        CalendarDay { Column { ChatList(h, a, m) } }
+    }
+}
+
+@Composable
+private fun ChatList(h: Hub, a: Account, m: MobileModel) {
     val s = h.config
+    val scheme = MaterialTheme.colorScheme
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     var switcher by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf(false) }
     var q by remember { mutableStateOf("") }
     val categories = remember(h.chats) { chatTabs(h.chats) }
+    val screen = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+    val showTime = with(LocalDensity.current) { screen.width.toDp() >= 320.dp && fontScale < 1.5f }
     val picked = remember(a.key) { mutableStateListOf<String>() }
     val selected = h.chats.filter { it.id in picked }
     val now = muteClock(h.chats)
     LaunchedEffect(h.chats) { picked.retainAll(h.chats.map { it.id }.toSet()) }
     fun closeSearch() {
+        focus.clearFocus()
         search = false
         q = ""
     }
-    BackHandler(enabled = search && selected.isEmpty()) { closeSearch() }
+    BackHandler(enabled = (search || q.isNotEmpty()) && selected.isEmpty()) { closeSearch() }
     fun toggle(id: String) {
         if (!picked.remove(id)) picked.add(id)
     }
@@ -151,6 +169,7 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
             chat,
             chat.id in picked,
             chat.muted(now),
+            showTime,
             tap = { if (picked.isEmpty()) h.open(chat.id) else toggle(chat.id) },
             hold = {
                 keyboard?.hide()
@@ -159,13 +178,18 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
         )
     }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+        Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selected.isNotEmpty()) {
             SelectionBar(h, a, selected, now) { picked.clear() }
         } else {
-            Box(Modifier.clickable { switcher = true }) {
+            Box(
+                Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(CircleShape)
+                    .clickable(onClickLabel = t("Accounts")) { switcher = true },
+                contentAlignment = Alignment.Center,
+            ) {
                 Avatar(a, a.user, a.user.str("display_name"), s.metric("header_avatar"))
                 DropdownMenu(switcher, { switcher = false }) {
                     h.accounts.forEach { account ->
@@ -177,7 +201,7 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
                                             "  " +
                                             (h.unread[account.key]?.takeIf { it > 0 } ?: "")
                                     )
-                                    Text(account.server, fontSize = 12.sp)
+                                    Text(account.server, fontSize = 12.sp, color = scheme.onSurfaceVariant)
                                 }
                             },
                             onClick = {
@@ -195,19 +219,36 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
                     )
                 }
             }
-            Spacer(Modifier.width(10.dp))
-            Box(Modifier.weight(1f)) { Heading(h.app.applicationInfo.loadLabel(h.app.packageManager).toString()) }
-            Tool(Icons.Default.Add, "Create") { m.find = true }
-            Tool(Icons.Default.Settings, "Settings") { m.settings = true }
+            Text(
+                t("Chats"),
+                Modifier.weight(1f).padding(start = 10.dp),
+                style = MaterialTheme.typography.headlineSmall,
+                fontSize = (s.metric("heading") + 2).sp,
+                letterSpacing = (-.7).sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            IconButton(
+                { m.find = true },
+                colors = IconButtonDefaults.iconButtonColors(
+                    containerColor = scheme.softAccent,
+                    contentColor = scheme.onSoftAccent,
+                ),
+            ) {
+                Icon(Icons.Default.Add, t("Create"), Modifier.size(24.dp))
+            }
+            Tool(Icons.Outlined.SettingsOutline, "Settings", scheme.onSurface) { m.settings = true }
         }
     }
-    AnimatedVisibility(
-        search,
-        enter = expandVertically() + fadeIn(),
-        exit = shrinkVertically() + fadeOut(),
-    ) {
-        SearchPill(q, { q = it }, close = ::closeSearch)
-    }
+    SearchPill(
+        q,
+        { q = it },
+        autofocus = search,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        placeholder = "Search chats",
+        onFocus = { search = it },
+        close = ::closeSearch,
+    )
     val scope = rememberCoroutineScope()
     val pages = rememberPagerState { categories.size }
     var last by rememberSaveable(a.key) { mutableStateOf("All") }
@@ -220,7 +261,7 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
             categories,
             pages.currentPage,
             pages.currentPage + pages.currentPageOffsetFraction,
-            Modifier.padding(12.dp, 6.dp),
+            Modifier.padding(16.dp, 6.dp),
         ) { i ->
             scope.launch { pages.animateScrollToPage(i) }
         }
@@ -233,7 +274,7 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
             val font = maxOf(s.metric("section"), s.metric("badge"))
             val textHeight =
                 measurer.measure("Ag", style = headingStyle.copy(fontSize = font.sp)).size.height
-            maxOf(18.dp, textHeight.toDp()) + 12.dp
+            maxOf(40.dp, textHeight.toDp() + 12.dp)
         }
     val platform = LocalViewConfiguration.current
     val swipes =
@@ -274,6 +315,17 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
                     state = listState,
                     overscrollEffect = null,
                 ) {
+                    if (sections.isEmpty() && q.isNotEmpty()) {
+                        item("no-results") {
+                            Text(
+                                t("Nothing found"),
+                                Modifier.fillMaxWidth().padding(24.dp),
+                                color = scheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                        return@LazyColumn
+                    }
                     if (cat != "All") {
                         item("category-top") { Spacer(Modifier.height(headingHeight)) }
                         for (chats in sections.values) {
@@ -289,19 +341,21 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
                                 Modifier.fillMaxWidth()
                                     .height(headingHeight)
                                     .clickable { s[folded] = (!hidden).toString() }
-                                    .padding(14.dp, 6.dp),
+                                    .padding(18.dp, 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
                                     if (hidden) Icons.Default.ChevronRight
                                     else Icons.Default.ExpandMore,
                                     null,
-                                    Modifier.size(18.dp),
+                                    Modifier.size(17.dp),
+                                    tint = scheme.onSurfaceVariant,
                                 )
                                 Text(
                                     t(section),
                                     Modifier.weight(1f).padding(start = 6.dp),
                                     fontSize = s.metric("section").sp,
+                                    fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -311,7 +365,8 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
                                     Text(
                                         count.toString(),
                                         fontSize = s.metric("badge").sp,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = scheme.onSoftAccent,
                                     )
                             }
                         }
@@ -364,6 +419,7 @@ private fun ChatRow(
     chat: Obj,
     checked: Boolean,
     muted: Boolean,
+    showTime: Boolean,
     tap: () -> Unit,
     hold: () -> Unit,
 ) {
@@ -371,15 +427,22 @@ private fun ChatRow(
     val title = chat.title(a.uid)
     val group = chat.str("kind") == "group"
     val peer = if (group) chat else chat.peer(a.uid) ?: chat.items("bots").firstOrNull()
+    val scheme = MaterialTheme.colorScheme
+    val selected = checked || h.selected == chat.id
+    val rowColor = if (selected) scheme.softAccent else scheme.surface
+    val today = LocalToday.current
+    val time = chat.str("last_message_at")
+    val timestamp = remember(time, today, showTime) {
+        if (showTime && time.isNotBlank()) chatStamp(time, today) else ""
+    }
     Row(
         Modifier.fillMaxWidth()
+            .padding(horizontal = 8.dp)
             .heightIn(min = s.metric("chat_row_height").dp)
-            .background(
-                if (checked) MaterialTheme.colorScheme.primaryContainer
-                else androidx.compose.ui.graphics.Color.Transparent
-            )
+            .clip(MaterialTheme.shapes.large)
+            .background(rowColor)
             .combinedClickable(onClick = tap, onLongClick = hold, onLongClickLabel = t("Select"))
-            .padding(14.dp, ((s.metric("chat_row_height") - 46) / 2).coerceIn(2, 10).dp),
+            .padding(11.dp, ((s.metric("chat_row_height") - s.metric("chat_avatar")) / 2).coerceIn(2, 9).dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -397,20 +460,22 @@ private fun ChatRow(
                 )
             else if (category(chat) == "People" && peer?.optBoolean("online") == true)
                 Box(
-                    Modifier.size(12.dp)
+                    Modifier.size(14.dp)
                         .align(Alignment.BottomEnd)
                         .clip(CircleShape)
-                        .background(Green)
-                        .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)
+                        .background(scheme.callGreen)
+                        .border(2.dp, rowColor, CircleShape)
                 )
         }
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     title,
                     Modifier.weight(1f, fill = false),
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     fontSize = s.metric("chat_name").sp,
+                    lineHeight = (s.metric("chat_name") * 1.3f).sp,
+                    letterSpacing = (-.2).sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -433,8 +498,10 @@ private fun ChatRow(
                     ?: remember(preview, spoiler, hidden) {
                         plainPreview(preview, spoiler, hidden).trimStart { it == ' ' || it == '\t' }
                     },
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (selected) scheme.onSoftAccent else scheme.onSurfaceVariant,
                 fontSize = s.metric("preview").sp,
+                lineHeight = (s.metric("preview") * 1.35f).sp,
+                fontWeight = FontWeight.Medium,
                 maxLines = s.number("preview_lines", 1).coerceIn(1, 4),
                 overflow = TextOverflow.Ellipsis,
             )
@@ -451,42 +518,60 @@ private fun ChatRow(
                 hist.str("initiator") != a.uid
         val unreadCount = chat.optInt("unread_count")
         val manualUnread = chat.optBoolean("manual_unread")
-        if (activeCall || missedCall || unreadCount > 0 || manualUnread) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+        val indicators = activeCall || missedCall || unreadCount > 0 || manualUnread
+        if (timestamp.isNotEmpty() || indicators)
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                if (activeCall) Icon(Icons.Default.Call, t("Call"), tint = Green)
-                else if (missedCall)
-                    Icon(
-                        Icons.Default.CallMissed,
-                        t("Missed call"),
-                        tint = Red,
-                        modifier = Modifier.size(18.dp),
+                if (timestamp.isNotEmpty()) {
+                    Text(
+                        timestamp,
+                        color = if (selected) scheme.onSoftAccent else scheme.onSurfaceVariant,
+                        fontSize = s.metric("time").sp,
+                        lineHeight = (s.metric("time") * 1.35f).sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
                     )
-                if (unreadCount > 0)
-                    Box(
-                        Modifier.defaultMinSize(minWidth = 26.dp, minHeight = 26.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
-                        contentAlignment = Alignment.Center,
+                }
+                if (indicators)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        Text(
-                            unreadCount.toString(),
-                            fontSize = s.metric("badge").sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
+                        if (activeCall)
+                            Icon(Icons.Default.Call, t("Call"), Modifier.size(19.dp), tint = scheme.callGreen)
+                        else if (missedCall)
+                            Icon(
+                                Icons.Default.CallMissed,
+                                t("Missed call"),
+                                Modifier.size(18.dp),
+                                tint = scheme.callRed,
+                            )
+                        if (unreadCount > 0)
+                            Box(
+                                Modifier.defaultMinSize(minWidth = 21.dp, minHeight = 21.dp)
+                                    .background(scheme.primary, CircleShape)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val font = s.metric("badge")
+                                Text(
+                                    if (unreadCount > 999) "999+" else unreadCount.toString(),
+                                    if (unreadCount > 999)
+                                        Modifier.semantics { contentDescription = unreadCount.toString() }
+                                    else Modifier,
+                                    fontSize = font.sp,
+                                    lineHeight = (font * 1.3f).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = scheme.onPrimary,
+                                )
+                            }
+                        else if (manualUnread)
+                            Box(Modifier.size(10.dp).background(scheme.primary, CircleShape))
                     }
-                else if (manualUnread)
-                    Box(
-                        Modifier.size(13.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
-                    )
+                else Spacer(Modifier.height(21.dp))
             }
-        }
     }
 }
 

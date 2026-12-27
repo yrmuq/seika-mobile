@@ -10,15 +10,20 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -184,6 +189,7 @@ internal fun shouldLoadEarlier(
 @Composable
 fun Conversation(h: Hub, a: Account, id: String) {
     val s = h.config
+    val scheme = MaterialTheme.colorScheme
     var lastChat by remember(id) { mutableStateOf<Obj?>(null) }
     var lastMessages by remember(id) { mutableStateOf(emptyList<Obj>()) }
     val current = h.selected == id
@@ -226,15 +232,21 @@ fun Conversation(h: Hub, a: Account, id: String) {
         } else h.open("")
     }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = s.metric("chat_header_height").dp),
+        Modifier.fillMaxWidth()
+            .background(scheme.surface)
+            .heightIn(min = s.metric("chat_header_height").dp)
+            .padding(start = 2.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Tool(Icons.Default.KeyboardArrowLeft, "Back") { h.open("") }
+        Tool(Icons.Default.KeyboardArrowLeft, "Back", scheme.onSurfaceVariant) { h.open("") }
         if (chat != null) {
             val title = chat.title(a.uid)
             val peer = chat.peer(a.uid) ?: chat.items("bots").firstOrNull()
             Row(
-                Modifier.weight(1f).clickable { profile = true },
+                Modifier.weight(1f)
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable { profile = true }
+                    .heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -245,12 +257,14 @@ fun Conversation(h: Hub, a: Account, id: String) {
                     title,
                     s.metric("header_avatar"),
                 )
-                Column {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         title,
+                        color = scheme.onSurface,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         fontSize = s.metric("chat_name").sp,
+                        lineHeight = 1.28.em,
                         overflow = TextOverflow.Ellipsis,
                     )
                     val status =
@@ -264,11 +278,20 @@ fun Conversation(h: Hub, a: Account, id: String) {
                                 else if (peer?.optBoolean("online") == true) t("Online")
                                 else seenStatus(peer, LocalToday.current)
                         }
-                    if (status.isNotEmpty()) Text(status, fontSize = s.metric("status").sp)
+                    if (status.isNotEmpty())
+                        Text(
+                            status,
+                            color = if (h.writing.isNotEmpty()) scheme.onSoftAccent else scheme.onSurfaceVariant,
+                            fontSize = s.metric("status").sp,
+                            lineHeight = 1.3.em,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                 }
             }
         } else Spacer(Modifier.weight(1f))
-        Tool(Icons.Default.Search, "Search") {
+        Tool(Icons.Default.Search, "Search", scheme.onSurfaceVariant) {
             search = !search
             q = ""
         }
@@ -285,11 +308,15 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         )
                     }
                 },
-                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Green),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = scheme.softAccent,
+                    contentColor = scheme.onSoftAccent,
+                ),
             ) {
-                Icon(Icons.Default.Call, t("Call"), tint = Color.White)
+                Icon(Icons.Outlined.Call, t("Call"), Modifier.size(22.dp))
             }
     }
+    HorizontalDivider(color = scheme.outlineVariant)
     AnimatedVisibility(
         search,
         enter = expandVertically() + fadeIn(),
@@ -365,15 +392,18 @@ fun Conversation(h: Hub, a: Account, id: String) {
                 .debounce(250)
                 .collect { if (h.selected == id) h.read(it) }
     }
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f)) {
+    Column(
+        Modifier.fillMaxSize().conversationBackdrop(scheme),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.weight(1f).widthIn(max = 1000.dp)) {
             LazyColumn(
                 Modifier.fillMaxSize().stretchChatList(list, reverseLayout = true),
                 list,
                 overscrollEffect = null,
                 reverseLayout = true,
-                contentPadding = PaddingValues(10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(horizontal = 13.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(11.dp),
             ) {
                 items(filtered, key = { it.id }) { msg -> Bubble(h, a, msg, d) }
                 if (current && h.hasOlder && !search)
@@ -387,7 +417,11 @@ fun Conversation(h: Hub, a: Account, id: String) {
             if (showLatest)
                 FilledIconButton(
                     { scope.launch { list.smoothScrollToBottom() } },
-                    Modifier.align(Alignment.BottomCenter),
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = scheme.surface,
+                        contentColor = scheme.primary,
+                    ),
                 ) {
                     Icon(Icons.Default.ArrowDownward, t("Latest"))
                 }
@@ -407,7 +441,10 @@ fun Conversation(h: Hub, a: Account, id: String) {
             val failed = body.has("failure")
             var cancel by remember(row.slot) { mutableStateOf(false) }
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                Modifier.widthIn(max = 976.dp).fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .background(scheme.surface, RoundedCornerShape(18.dp))
+                    .padding(start = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
@@ -422,7 +459,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                             .orEmpty()
                     Text(
                         t("Message pending") + " · " + pending.size + failureLabel,
-                        color = if (failed) Red else LocalContentColor.current,
+                        color = if (failed) scheme.callRed else scheme.onSurface,
                         fontSize = s.metric("time").sp,
                     )
                     Text(
@@ -439,9 +476,28 @@ fun Conversation(h: Hub, a: Account, id: String) {
             }
             if (cancel) Confirm(t("Cancel sending"), { cancel = false }) { h.discard(a, row) }
         }
-        if (d.loaded) {
+        if (d.loaded)
+            Column(
+                Modifier.widthIn(max = 1000.dp).fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
+                    .shadow(2.dp, RoundedCornerShape(28.dp))
+                    .background(scheme.surface)
+                    .padding(5.dp),
+            ) {
             if (d.reply.isNotEmpty() || d.edit.isNotEmpty())
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.padding(4.dp)
+                        .background(scheme.surfaceContainer, RoundedCornerShape(16.dp))
+                        .padding(start = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        if (d.edit.isNotEmpty()) Icons.Default.Edit else Icons.Default.Reply,
+                        null,
+                        Modifier.size(18.dp),
+                        tint = scheme.onSoftAccent,
+                    )
                     Text(
                         if (d.edit.isNotEmpty()) t("Edit")
                         else
@@ -452,6 +508,9 @@ fun Conversation(h: Hub, a: Account, id: String) {
                                 }.orEmpty(),
                         Modifier.weight(1f),
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = scheme.onSurface,
+                        fontSize = s.metric("preview").sp,
                     )
                     Tool(Icons.Default.Close, "Close") {
                         if (d.edit.isNotEmpty()) d.finishEdit() else d.reply = ""
@@ -459,13 +518,13 @@ fun Conversation(h: Hub, a: Account, id: String) {
                     }
                 }
             if (d.files.isNotEmpty() || d.shares.isNotEmpty())
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                Row(Modifier.heightIn(max = 160.dp).horizontalScroll(rememberScrollState())) {
                     d.shares.forEach { card ->
                         Box(Modifier.padding(5.dp)) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                color = scheme.surfaceContainer,
+                                contentColor = scheme.onSurface,
                             ) {
                                 Row(
                                     Modifier.padding(start = 10.dp, end = 34.dp, top = 8.dp, bottom = 8.dp),
@@ -549,11 +608,11 @@ fun Conversation(h: Hub, a: Account, id: String) {
                 )
             }
             Row(
-                Modifier.fillMaxWidth().padding(4.dp),
+                Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box {
-                    Tool(Icons.Default.Add, "Attach") {
+                    Tool(Icons.Default.Add, "Attach", scheme.onSurfaceVariant) {
                         if (shareGroups.isEmpty() && shareBots.isEmpty()) pick.launch(arrayOf("*/*"))
                         else plusMenu = true
                     }
@@ -588,11 +647,11 @@ fun Conversation(h: Hub, a: Account, id: String) {
                 }
                 val rec = h.recorder
                 if (rec.recording) {
-                    Tool(Icons.Default.Delete, "Cancel", Red) { rec.stop(true) }
+                    Tool(Icons.Default.Delete, "Cancel", scheme.callRed) { rec.stop(true) }
                     Column(Modifier.weight(1f)) {
                         Text(
                             duration(rec.elapsed) + (if (rec.fixed) " 🔒" else " ↑  ←"),
-                            color = Red,
+                            color = scheme.callRed,
                         )
                         LinearProgressIndicator({ rec.level.coerceIn(0f, 1f) })
                     }
@@ -605,24 +664,42 @@ fun Conversation(h: Hub, a: Account, id: String) {
                             onDismiss = { emojiPicker = false },
                         )
                     }
-                    OutlinedTextField(
+                    val style = LocalTextStyle.current.copy(
+                        color = scheme.onSurface,
+                        fontSize = s.metric("composer").sp,
+                        lineHeight = 1.45.em,
+                    )
+                    BasicTextField(
                         d.text,
                         d::change,
-                        Modifier.weight(1f),
+                        Modifier.weight(1f).heightIn(min = 48.dp),
                         enabled = !d.busy,
-                        textStyle = LocalTextStyle.current.copy(fontSize = s.metric("composer").sp),
+                        textStyle = style,
                         maxLines = 5,
-                        shape = RoundedCornerShape(24.dp),
-                        placeholder = { Text(t("Message")) },
-                        trailingIcon = {
-                            IconButton({ emojiPicker = true }, enabled = !d.busy) {
-                                Icon(Icons.Default.Mood, t("Emoji"))
+                        cursorBrush = SolidColor(scheme.primary),
+                        decorationBox = { input ->
+                            Box(
+                                Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (d.text.isEmpty())
+                                    Text(
+                                        t("Message"),
+                                        style = style,
+                                        color = scheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                input()
                             }
                         },
                     )
+                    IconButton({ emojiPicker = true }, enabled = !d.busy) {
+                        Icon(Icons.Default.Mood, t("Emoji"), tint = scheme.onSurfaceVariant)
+                    }
                 }
                 Box(
-                    Modifier.size(52.dp).pointerInput(d) {
+                    Modifier.size(48.dp).pointerInput(d) {
                         awaitEachGesture {
                             val start = awaitFirstDown()
                             start.consume()
@@ -668,13 +745,17 @@ fun Conversation(h: Hub, a: Account, id: String) {
                     },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        if (d.text.isBlank() && d.files.isEmpty() && d.shares.isEmpty())
-                            Icons.Default.Mic
-                        else Icons.Default.Send,
-                        t("Send"),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
+                    val empty = d.text.isBlank() && d.files.isEmpty() && d.shares.isEmpty()
+                    Box(
+                        Modifier.size(44.dp).background(scheme.primary, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            if (empty) Icons.Outlined.Mic else Icons.Default.Send,
+                            t(if (empty) "Microphone" else "Send"),
+                            tint = scheme.onPrimary,
+                        )
+                    }
                 }
             }
         }
@@ -743,6 +824,60 @@ private fun LinkButton(
 }
 
 @Composable
+private fun MessageStamp(
+    s: Settings,
+    a: Account,
+    m: Obj,
+    chat: Obj?,
+    time: Instant,
+    mine: Boolean,
+    color: Color,
+) {
+    val font = s.metric("time").sp
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.End),
+    ) {
+        if (m.str("edited_at").isNotBlank())
+            Text(t("edited"), fontSize = font, color = color, lineHeight = 1.3.em)
+        Text(
+            stamp(m.str("created_at")),
+            color = color,
+            fontSize = font,
+            lineHeight = 1.3.em,
+            fontWeight = FontWeight.Medium,
+        )
+        if (mine) {
+            val others = chat?.items("members").orEmpty().filter { it.str("user_id") != a.uid }
+            val readers = others.filter { u ->
+                runCatching { !Instant.parse(u.str("last_read_at")).isBefore(time) }
+                    .getOrDefault(false)
+            }
+            var show by remember { mutableStateOf(false) }
+            Box {
+                Text(
+                    if (readers.isEmpty()) "–"
+                    else if (chat?.str("kind") == "group" && readers.size == others.size) "✓✓" else "✓",
+                    Modifier.clickable { show = !show },
+                    fontSize = font,
+                    color = color,
+                    lineHeight = 1.3.em,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                DropdownMenu(show, { show = false }) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+                        readers.forEach {
+                            Avatar(a, it, it.str("display_name"), s.metric("read_avatar"))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
     val mine = m.str("sender_user_id") == a.uid
     val call = m.optJSONObject("call_history")
@@ -777,21 +912,24 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
             sign to link
         }
     val hasButtons = validButtons.isNotEmpty()
+    val scheme = MaterialTheme.colorScheme
+    val background = if (mine) scheme.primaryContainer else scheme.secondaryContainer
+    val foreground = if (mine) scheme.onPrimaryContainer else scheme.onSecondaryContainer
+    val meta = (if (mine) foreground.copy(alpha = .92f) else scheme.onSurfaceVariant)
+        .readableOn(background, foreground)
     val bubbleShape =
-        if (hasButtons)
-            RoundedCornerShape(
-                topStart = 18.dp,
-                topEnd = 18.dp,
-                bottomStart = 4.dp,
-                bottomEnd = 4.dp,
-            )
-        else RoundedCornerShape(18.dp)
+        RoundedCornerShape(
+            topStart = 20.dp,
+            topEnd = 20.dp,
+            bottomStart = if (hasButtons) 4.dp else if (mine) 20.dp else 6.dp,
+            bottomEnd = if (hasButtons) 4.dp else if (mine) 6.dp else 20.dp,
+        )
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
     ) {
         Column(
-            Modifier.fillMaxWidth(0.85f)
+            Modifier.widthIn(max = 720.dp).fillMaxWidth(.86f)
                 .wrapContentWidth(if (mine) Alignment.End else Alignment.Start)
                 .let { if (hasButtons) it.width(IntrinsicSize.Max) else it },
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -809,18 +947,18 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                         )
                     },
                 shape = bubbleShape,
-                color =
-                    if (mine) MaterialTheme.colorScheme.primaryContainer
-                    else MaterialTheme.colorScheme.secondaryContainer,
+                color = background,
+                contentColor = foreground,
             ) {
                 Column(
                     Modifier.let {
                             if (hasButtons) it.fillMaxWidth() else it.width(IntrinsicSize.Max)
                         }
-                        .padding(s.metric("card_padding").dp, 8.dp)
+                        .padding(s.metric("card_padding").dp, 10.dp)
                 ) {
                 if (group && !mine)
                     Row(
+                        Modifier.padding(bottom = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -836,12 +974,15 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                             m.str("sender_name"),
                             fontWeight = FontWeight.Bold,
                             fontSize = s.metric("author").sp,
+                            color = scheme.onSoftAccent.readableOn(background, foreground),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 m.optJSONObject("quote")?.let {
                     Surface(
-                        Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                        shape = RoundedCornerShape(10.dp),
+                        Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.tertiaryContainer,
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     ) {
@@ -853,7 +994,7 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                                 Modifier.width(3.dp)
                                     .fillMaxHeight()
                                     .clip(RoundedCornerShape(2.dp))
-                                    .background(MaterialTheme.colorScheme.primary)
+                                    .background(scheme.primary.readableOn(scheme.tertiaryContainer, scheme.onTertiaryContainer))
                             )
                             Column {
                                 Text(
@@ -868,7 +1009,8 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     fontSize = s.metric("preview").sp,
-                                    color = LocalContentColor.current.copy(alpha = 0.8f),
+                                    color = scheme.onTertiaryContainer.copy(alpha = .85f)
+                                        .readableOn(scheme.tertiaryContainer, scheme.onTertiaryContainer),
                                 )
                             }
                         }
@@ -882,9 +1024,23 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                         fontSize = s.metric("message").sp,
                     )
                 }
-                if (text.isNotBlank()) Formatted(h, text)
                 val imageFile = m.str("image_file")
                 val imageUrl = m.str("image_url")
+                val attachments = m.items("attachments")
+                val shares = m.items("shares")
+                val inlineStamp = text.isNotBlank() && imageFile.isBlank() && imageUrl.isBlank() &&
+                    attachments.isEmpty() && shares.isEmpty()
+                if (inlineStamp) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(s.metric("message_footer_gap").dp),
+                    ) {
+                        Column { Formatted(h, text, background = background) }
+                        Box(Modifier.align(Alignment.Bottom)) {
+                            MessageStamp(s, a, m, chat, time, mine, meta)
+                        }
+                    }
+                } else if (text.isNotBlank()) Formatted(h, text, background = background)
                 val hasAboveImage =
                     (group && !mine) ||
                         m.optJSONObject("quote") != null ||
@@ -921,43 +1077,16 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
                         }
                     } else {
                         if (hasAboveImage) Spacer(Modifier.height(10.dp))
-                        TextButton({ consent = true }) { Text(t("Load image")) }
+                        TextButton({ consent = true }) { Text(t("Load image"), color = foreground) }
                     }
                 }
-                for (f in m.items("attachments")) Media(h, a, f, false)
-                for (card in m.items("shares")) ShareCard(h, a, m.id, card)
-                Spacer(Modifier.height(s.metric("message_footer_gap").dp))
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (mine) {
-                        val others =
-                            chat?.items("members").orEmpty().filter { it.str("user_id") != a.uid }
-                        val readers = others.filter { u ->
-                            runCatching { !Instant.parse(u.str("last_read_at")).isBefore(time) }
-                                .getOrDefault(false)
-                        }
-                        var show by remember { mutableStateOf(false) }
-                        Text(
-                            if (readers.isEmpty()) "–"
-                            else if (group && readers.size == others.size) "✓✓" else "✓",
-                            Modifier.clickable { show = !show },
-                            fontSize = s.metric("time").sp,
-                        )
-                        DropdownMenu(show, { show = false }) {
-                            Row {
-                                readers.forEach {
-                                    Avatar(a, it, it.str("display_name"), s.metric("read_avatar"))
-                                }
-                            }
-                        }
+                for (f in attachments) Media(h, a, f, false)
+                for (card in shares) ShareCard(h, a, m.id, card)
+                if (!inlineStamp) {
+                    Spacer(Modifier.height(s.metric("message_footer_gap").dp))
+                    Box(Modifier.align(Alignment.End)) {
+                        MessageStamp(s, a, m, chat, time, mine, meta)
                     }
-                    Spacer(Modifier.weight(1f))
-                    if (m.str("edited_at").isNotBlank())
-                        Text(t("edited"), fontSize = s.metric("time").sp)
-                    Text(stamp(m.str("created_at")), fontSize = s.metric("time").sp)
                 }
             }
         }
@@ -1172,55 +1301,42 @@ fun Media(h: Hub, a: Account, f: Obj, local: Boolean) {
         VoicePlayer(h, a, f, local) { save.launch(name) }
     } else {
         val fileRow: @Composable () -> Unit = {
+            val foreground = LocalContentColor.current
             Row(
-                Modifier.widthIn(min = 170.dp, max = 280.dp)
+                Modifier.width(270.dp)
                     .padding(
-                        start = if (local) 0.dp else 10.dp,
-                        end = if (local) 24.dp else 10.dp,
-                        top = if (local) 0.dp else 8.dp,
-                        bottom = if (local) 0.dp else 8.dp,
+                        start = if (local) 4.dp else 12.dp,
+                        end = if (local) 28.dp else 2.dp,
+                        top = 7.dp,
+                        bottom = 7.dp,
                     ),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(
-                    Modifier.weight(1f).alignBy(androidx.compose.ui.layout.LastBaseline),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Icon(Icons.Default.InsertDriveFile, null, Modifier.size(38.dp))
+                Icon(Icons.Default.InsertDriveFile, null, Modifier.size(24.dp), tint = foreground)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         name,
                         maxLines = 1,
                         overflow = TextOverflow.MiddleEllipsis,
                         fontSize = s.metric("filename").sp,
-                        textAlign = TextAlign.Center,
+                        lineHeight = 1.3.em,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        size, fontSize = s.metric("bytes").sp, lineHeight = 1.3.em,
+                        color = foreground.copy(alpha = .85f)
+                            .readableOn(MaterialTheme.colorScheme.tertiaryContainer, foreground),
                     )
                 }
-                // The 24 dp download glyph ends at y=20. Align that edge to the filename baseline.
-                val inset = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.roundToPx() }
-                val modifier =
-                    if (local) Modifier.align(Alignment.CenterVertically)
-                    else Modifier.alignBy { it.measuredHeight - inset }
-                Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(size, fontSize = s.metric("bytes").sp)
-                    if (!local)
-                        Icon(
-                            Icons.Default.FileDownload,
-                            t("Save"),
-                            Modifier.size(32.dp)
-                                .clickable(role = androidx.compose.ui.semantics.Role.Button) {
-                                    save.launch(name)
-                                }
-                                .padding(4.dp),
-                        )
-                }
+                if (!local) Tool(Icons.Default.FileDownload, "Save", foreground) { save.launch(name) }
             }
         }
         if (local) fileRow()
         else
             Surface(
                 Modifier.padding(vertical = 3.dp),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(15.dp),
                 color = MaterialTheme.colorScheme.tertiaryContainer,
                 contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
             ) {
@@ -1244,7 +1360,7 @@ fun Picture(model: Any, cacheKey: String? = null) {
         null,
         Modifier.width(288.dp)
             .heightIn(min = 80.dp, max = 320.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(15.dp))
             .clickable { open = true },
     )
     if (open)

@@ -76,16 +76,11 @@ class SampleActivity : FragmentActivity() {
                 if (!application.hub.ready) return@setContent
                 LaunchedEffect(Unit) { language(application, "ru") }
             }
-            MaterialTheme(
-                colorScheme =
-                    if (screen == "dev") dynamicLightColorScheme(application)
-                    else
-                        customTheme(
-                            h.config,
-                            if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme(),
-                        )
-            ) {
-                Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
+            SeikaTheme(h.config) {
+                Surface(
+                    Modifier.fillMaxSize().safeDrawingPadding(),
+                    color = MaterialTheme.colorScheme.background,
+                ) {
                     when (screen) {
                         "header" -> Column { Conversation(h, a, "1") }
                         "dev" ->

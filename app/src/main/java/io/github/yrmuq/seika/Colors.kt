@@ -14,6 +14,8 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -30,26 +32,83 @@ fun Settings.paint(key: String, fallback: Color) =
     if (flag("material")) fallback else this[key].toIntOrNull()?.let { Color(it) } ?: fallback
 
 fun customTheme(s: Settings, base: ColorScheme): ColorScheme {
-    val defaultAttach = base.surfaceContainer
-    if (s.flag("material"))
-        return base.copy(
-            tertiaryContainer = defaultAttach,
-            onTertiaryContainer = defaultAttach.ink(),
-        )
+    if (s.flag("material")) {
+        val attach = base.surfaceContainer
+        return base.copy(tertiaryContainer = attach, onTertiaryContainer = base.onSurface)
+    }
     val accent = s.paint("accent", base.primary)
     val mine = s.paint("outgoing", base.primaryContainer)
-    val other = s.paint("incoming", base.surfaceContainerHigh)
-    val attach = s.paint("attachment", defaultAttach)
+    val other = s.paint("incoming", base.secondaryContainer)
+    val attach = s.paint("attachment", base.tertiaryContainer)
     return base.copy(
         primary = accent,
-        onPrimary = accent.ink(),
+        onPrimary = if (accent == base.primary) base.onPrimary else accent.ink(),
         primaryContainer = mine,
-        onPrimaryContainer = mine.ink(),
+        onPrimaryContainer = if (mine == base.primaryContainer) base.onPrimaryContainer else mine.ink(),
         secondaryContainer = other,
-        onSecondaryContainer = other.ink(),
+        onSecondaryContainer = if (other == base.secondaryContainer) base.onSecondaryContainer else other.ink(),
         tertiaryContainer = attach,
-        onTertiaryContainer = attach.ink(),
+        onTertiaryContainer = if (attach == base.tertiaryContainer) base.onTertiaryContainer else attach.ink(),
     )
+}
+
+@Composable
+internal fun PalettePreview() {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        Modifier.fillMaxWidth()
+            .clip(MaterialTheme.shapes.large)
+            .background(Brush.verticalGradient(listOf(scheme.softAccent, scheme.surface)))
+            .border(1.dp, scheme.outlineVariant, MaterialTheme.shapes.large)
+    ) {
+        Canvas(Modifier.matchParentSize()) {
+            val w = size.width
+            val h = size.height
+            val tint = scheme.onSoftAccent
+            drawCircle(scheme.surface, h * .16f, Offset(w * .77f, h * .27f))
+            val ridge = Path().apply {
+                moveTo(0f, .52f * h)
+                lineTo(.13f * w, .29f * h)
+                lineTo(.28f * w, .58f * h)
+                lineTo(.52f * w, .34f * h)
+                lineTo(.65f * w, .49f * h)
+                lineTo(.83f * w, .22f * h)
+                lineTo(w, .49f * h)
+                lineTo(w, h)
+                lineTo(0f, h)
+                close()
+            }
+            drawPath(ridge, tint.copy(alpha = .14f))
+            val shore = Path().apply {
+                moveTo(0f, .45f * h)
+                quadraticBezierTo(.62f * w, h, w, .32f * h)
+                lineTo(w, .79f * h)
+                lineTo(0f, .79f * h)
+                close()
+            }
+            drawPath(shore, tint.copy(alpha = .19f))
+        }
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp),
+                color = scheme.secondaryContainer,
+                contentColor = scheme.onSecondaryContainer,
+            ) {
+                Text(t("Replies"), Modifier.padding(14.dp, 9.dp))
+            }
+            Surface(
+                Modifier.align(Alignment.End),
+                shape = RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp),
+                color = scheme.primaryContainer,
+                contentColor = scheme.onPrimaryContainer,
+            ) {
+                Text(t("Messages"), Modifier.padding(14.dp, 9.dp))
+            }
+        }
+    }
 }
 
 @Composable
@@ -64,7 +123,8 @@ fun ThemeColors(s: Settings) {
         )) {
         var open by remember { mutableStateOf(false) }
         Row(
-            Modifier.fillMaxWidth().clickable { open = true }.padding(vertical = 10.dp),
+            Modifier.fillMaxWidth().heightIn(min = 50.dp).clip(MaterialTheme.shapes.small)
+                .clickable { open = true }.padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(t(label), Modifier.weight(1f))
@@ -72,7 +132,7 @@ fun ThemeColors(s: Settings) {
                 Modifier.size(32.dp)
                     .clip(CircleShape)
                     .background(value)
-                    .border(1.dp, theme.outline, CircleShape)
+                    .border(1.dp, theme.outlineVariant, CircleShape)
             )
         }
         if (open)

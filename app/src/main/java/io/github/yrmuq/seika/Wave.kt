@@ -153,19 +153,34 @@ fun VoicePlayer(h: Hub, a: Account, f: Obj, local: Boolean, save: () -> Unit) {
         p.play(a, f, rest, at)
     }
     val content: @Composable () -> Unit = {
+        val scheme = MaterialTheme.colorScheme
         val color = LocalContentColor.current
+        val accent = scheme.onSoftAccent.readableOn(
+            if (local) scheme.surface else scheme.tertiaryContainer, color,
+        )
         Row(
-            Modifier.widthIn(max = (s.metric("wave_width") + if (local) 48 else 96).dp)
-                .padding(horizontal = if (local) 0.dp else 6.dp, vertical = if (local) 0.dp else 4.dp),
+            Modifier.width((s.metric("wave_width") + if (local) 74 else 106).dp)
+                .padding(
+                    start = 6.dp, end = if (local) 24.dp else 0.dp,
+                    top = 6.dp, bottom = 6.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Tool(
-                if (active && !p.paused) Icons.Default.Pause else Icons.Default.PlayArrow,
-                if (active && !p.paused) "Pause" else "Play",
+            FilledIconButton(
+                onClick = { begin() },
+                modifier = Modifier.size(48.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = scheme.primary,
+                    contentColor = scheme.onPrimary,
+                ),
             ) {
-                begin()
+                Icon(
+                    if (active && !p.paused) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    t(if (active && !p.paused) "Pause" else "Play"),
+                    Modifier.size(25.dp),
+                )
             }
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f).padding(start = 8.dp)) {
                 val height = s.metric("wave_height")
                 Canvas(
                     Modifier.fillMaxWidth().height(height.dp).pointerInput(id) {
@@ -200,7 +215,7 @@ fun VoicePlayer(h: Hub, a: Account, f: Obj, local: Boolean, save: () -> Unit) {
                         val x = (i + .5f) * step
                         val half = max(1.dp.toPx(), (wave?.bars?.get(i) ?: 0f) * size.height * .45f)
                         drawLine(
-                            color.copy(alpha = if (i < progress * 40) 1f else .43f),
+                            if (i < progress * 40) accent else color.copy(alpha = .4f),
                             Offset(x, center.y - half),
                             Offset(x, center.y + half),
                             step * .62f,
@@ -216,6 +231,10 @@ fun VoicePlayer(h: Hub, a: Account, f: Obj, local: Boolean, save: () -> Unit) {
                     Text(
                         duration(if (active) p.seconds else wave?.seconds ?: 0),
                         fontSize = s.metric("time").sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                        overflow = TextOverflow.Ellipsis,
                     )
                     val speed = s.number("speed", 10)
                     Text(
@@ -225,7 +244,7 @@ fun VoicePlayer(h: Hub, a: Account, f: Obj, local: Boolean, save: () -> Unit) {
                             else -> "2×"
                         },
                         Modifier.clip(CircleShape)
-                            .background(color.copy(alpha = .12f))
+                            .background(scheme.softAccent)
                             .clickable {
                                 s["speed"] =
                                     when (speed) {
@@ -235,19 +254,23 @@ fun VoicePlayer(h: Hub, a: Account, f: Obj, local: Boolean, save: () -> Unit) {
                                     }
                                 p.speed()
                             }
-                            .padding(9.dp, 4.dp),
+                            .padding(9.dp, 5.dp),
                         fontSize = s.metric("bytes").sp,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSoftAccent,
+                        lineHeight = 1.3.em,
+                        maxLines = 1,
                     )
                 }
             }
-            if (!local) Tool(Icons.Default.FileDownload, "Save", color, save)
+            if (!local) Tool(Icons.Default.FileDownload, "Save", accent, save)
         }
     }
     if (local) content()
     else
         Surface(
             Modifier.padding(vertical = 3.dp),
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.tertiaryContainer,
             contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
         ) {

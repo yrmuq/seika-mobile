@@ -22,6 +22,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.*
@@ -50,27 +52,6 @@ class Main : FragmentActivity() {
         val h = hub
         setContent {
             val s = h.config
-            val dark =
-                when (s["theme"]) {
-                    "light" -> false
-                    "dark" -> true
-                    else -> isSystemInDarkTheme()
-                }
-            val palette =
-                if (s.flag("material")) {
-                    if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
-                } else if (dark)
-                    darkColorScheme(
-                        primary = Color(0xffa3c5ff),
-                        surface = Color(0xff1c1c20),
-                        background = Color(0xff232428),
-                        primaryContainer = Color(0xff304977),
-                    )
-                else
-                    lightColorScheme(
-                        primary = Color(0xff345d9d),
-                        primaryContainer = Color(0xffd5e4ff),
-                    )
             val model: MobileModel = viewModel()
             LaunchedEffect(s.hasPin()) {
                 setRecentsScreenshotEnabled(!s.hasPin())
@@ -134,16 +115,15 @@ class Main : FragmentActivity() {
                             }
                 }
             }
-            MaterialTheme(
-                colorScheme = customTheme(s, palette),
-                typography =
-                    Typography(
-                        bodyLarge = TextStyle(fontSize = s.metric("message").sp),
-                        bodyMedium = TextStyle(fontSize = s.metric("menu").sp),
-                        labelLarge = TextStyle(fontSize = s.metric("action").sp),
-                    ),
-            ) {
-                Surface(Modifier.fillMaxSize(), color = palette.background) {
+            SeikaTheme(s) {
+                val scheme = MaterialTheme.colorScheme
+                val light = scheme.background.luminance() > .5f
+                SideEffect {
+                    val bars = WindowCompat.getInsetsController(window, window.decorView)
+                    bars.isAppearanceLightStatusBars = light
+                    bars.isAppearanceLightNavigationBars = light
+                }
+                Surface(Modifier.fillMaxSize(), color = scheme.background) {
                     val c = h.calls
                     val a = h.active
                     val error = h.error
@@ -161,8 +141,17 @@ class Main : FragmentActivity() {
                                         if (c.owner != null)
                                             Button(
                                                 { c.minimized = false },
-                                                Modifier.fillMaxWidth(),
+                                                Modifier.padding(12.dp, 6.dp)
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 50.dp),
+                                                shape = MaterialTheme.shapes.large,
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = scheme.softAccent,
+                                                    contentColor = scheme.onSoftAccent,
+                                                ),
                                             ) {
+                                                Icon(Icons.Default.Call, null, Modifier.size(20.dp))
+                                                Spacer(Modifier.width(10.dp))
                                                 Text(t("Back to call"))
                                             }
                                         if (a == null) Login(h, model)
@@ -296,7 +285,9 @@ fun Tool(
     color: Color = LocalContentColor.current,
     action: () -> Unit,
 ) {
-    IconButton(action) { Icon(image, t(label), tint = color) }
+    IconButton(action, Modifier.size(48.dp)) {
+        Icon(image, t(label), Modifier.size(23.dp), tint = color)
+    }
 }
 
 @Composable
@@ -304,7 +295,9 @@ fun Heading(text: String) {
     Text(
         text,
         fontSize = LocalContext.current.hub.config.metric("heading").sp,
-        fontWeight = FontWeight.Bold,
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.ExtraBold,
+        letterSpacing = (-.5).sp,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
     )
@@ -318,19 +311,44 @@ fun Form(value: String, label: String, secret: Boolean = false, change: (String)
         Modifier.fillMaxWidth(),
         singleLine = true,
         label = { Text(t(label)) },
+        shape = MaterialTheme.shapes.medium,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surface,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+        ),
         visualTransformation =
             if (secret) PasswordVisualTransformation() else VisualTransformation.None,
     )
 }
 
 @Composable
+internal fun PageHeader(title: String, back: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth()
+            .background(scheme.surface)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        IconButton(
+            back,
+            Modifier.size(48.dp),
+            colors = IconButtonDefaults.iconButtonColors(containerColor = scheme.surfaceContainer),
+        ) {
+            Icon(Icons.Default.ArrowBack, t("Back"), Modifier.size(22.dp))
+        }
+        Heading(title)
+    }
+    HorizontalDivider(color = scheme.outlineVariant)
+}
+
+@Composable
 fun Page(title: String, back: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     BackHandler(onBack = back)
     Column(Modifier.fillMaxSize()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Tool(Icons.Default.Close, "Close", action = back)
-            Heading(title)
-        }
+        PageHeader(title, back)
         Column(
             Modifier.elasticScroll().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -353,83 +371,102 @@ fun Login(h: Hub, m: MobileModel) {
     var busy by remember { mutableStateOf(false) }
     val request = rememberLauncherForActivityResult(RequestPermission()) {}
     Column(
-        Modifier.fillMaxSize().elasticScroll().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(15.dp, Alignment.CenterVertically),
+        Modifier.fillMaxSize().elasticScroll().padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
-        Image(androidx.compose.ui.res.painterResource(R.drawable.seika), null, Modifier.size(76.dp))
-        Heading(h.app.applicationInfo.loadLabel(h.app.packageManager).toString())
-        val step = challenge
-        if (step == null) {
-            Form(host, "Server") { host = it }
-            LocalNetworkAccess(h, enabled = !busy)
-            Form(user, "Username") { user = it }
-            Form(password, "Password", true) { password = it }
-            if (register) {
-                Choice("Gender", gender, genderOptions, "Select gender") { gender = it }
-                Form(invite, "Invite code") { invite = it }
-            }
-            TextButton(
-                {
-                    register = !register
-                    gender = ""
-                },
-                enabled = !busy,
-            ) {
-                Text(if (register) t("Sign in") else t("Register"))
-            }
-        } else {
-            if (step.str("totp_secret").isNotEmpty())
-                SelectionContainer { Text(step.str("totp_secret")) }
-            Form(code, "Authenticator code") { code = it }
-        }
-        Button(
-            {
-                busy = true
-                h.task {
-                    try {
-                        val a =
-                            Account(
-                                json("server" to origin(host.trim()), "installation" to uuid()),
-                                h.vault,
-                            )
-                        if (step == null) {
-                            challenge =
-                                a.post(
-                                    if (register) "auth/register" else "auth/login",
-                                    json(
-                                        "username" to user.trim(),
-                                        "password" to password,
-                                        "invite_code" to invite.ifBlank { null },
-                                        "gender" to gender.takeIf { register },
-                                    ),
-                                )
-                            password = ""
-                        } else {
-                            val session =
-                                a.post(
-                                    "auth/totp/verify",
-                                    json(
-                                        "challenge_token" to step.str("challenge_token"),
-                                        "code" to code.trim(),
-                                    ),
-                                )
-                            h.login(a.server, session)
-                            m.adding = false
-                            request.launch(POST_NOTIFICATIONS)
-                        }
-                    } finally {
-                        busy = false
-                    }
-                }
-            },
-            enabled = !busy && (step != null || !register || gender in genderOptions),
+        Column(
+            Modifier.widthIn(max = 480.dp)
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.extraLarge)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.extraLarge)
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(if (register && step == null) t("Register") else t("Sign in"))
-        }
-        if (step != null || h.active != null)
-            TextButton({ if (step != null) challenge = null else m.adding = false }) {
-                Text(t("Back"))
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(androidx.compose.ui.res.painterResource(R.drawable.seika), null, Modifier.size(56.dp))
+                Heading(h.app.applicationInfo.loadLabel(h.app.packageManager).toString())
             }
+            val step = challenge
+            if (step == null) {
+                Form(host, "Server") { host = it }
+                LocalNetworkAccess(h, enabled = !busy)
+                Form(user, "Username") { user = it }
+                Form(password, "Password", true) { password = it }
+                if (register) {
+                    Choice("Gender", gender, genderOptions, "Select gender") { gender = it }
+                    Form(invite, "Invite code") { invite = it }
+                }
+                TextButton(
+                    {
+                        register = !register
+                        gender = ""
+                    },
+                    enabled = !busy,
+                ) {
+                    Text(if (register) t("Sign in") else t("Register"))
+                }
+            } else {
+                if (step.str("totp_secret").isNotEmpty())
+                    SelectionContainer { Text(step.str("totp_secret")) }
+                Form(code, "Authenticator code") { code = it }
+            }
+            Button(
+                {
+                    busy = true
+                    h.task {
+                        try {
+                            val a =
+                                Account(
+                                    json("server" to origin(host.trim()), "installation" to uuid()),
+                                    h.vault,
+                                )
+                            if (step == null) {
+                                challenge =
+                                    a.post(
+                                        if (register) "auth/register" else "auth/login",
+                                        json(
+                                            "username" to user.trim(),
+                                            "password" to password,
+                                            "invite_code" to invite.ifBlank { null },
+                                            "gender" to gender.takeIf { register },
+                                        ),
+                                    )
+                                password = ""
+                            } else {
+                                val session =
+                                    a.post(
+                                        "auth/totp/verify",
+                                        json(
+                                            "challenge_token" to step.str("challenge_token"),
+                                            "code" to code.trim(),
+                                        ),
+                                    )
+                                h.login(a.server, session)
+                                m.adding = false
+                                request.launch(POST_NOTIFICATIONS)
+                            }
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                shape = MaterialTheme.shapes.large,
+                enabled = !busy && (step != null || !register || gender in genderOptions),
+            ) {
+                Text(if (register && step == null) t("Register") else t("Sign in"))
+            }
+            if (step != null || h.active != null)
+                TextButton({ if (step != null) challenge = null else m.adding = false }) {
+                    Text(t("Back"))
+                }
+        }
     }
 }
 
@@ -472,7 +509,7 @@ fun AppPages(h: Hub, a: Account, m: MobileModel) {
                 "add" -> Login(h, m)
                 "preferences" -> Preferences(h, a) { m.settings = false }
                 "create" -> Directory(h, a) { m.find = false }
-                "" -> holder.SaveableStateProvider("home") { Column { Home(h, a, m) } }
+                "" -> holder.SaveableStateProvider("home") { Home(h, a, m) }
                 else -> CalendarDay { Conversation(h, a, page) }
             }
         }

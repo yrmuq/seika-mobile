@@ -9,7 +9,14 @@ import android.os.Build
 import android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,12 +48,20 @@ internal fun LocalNetworkAccess(h: Hub, enabled: Boolean = true) {
     }
     LaunchedEffect(h.visible) { if (h.visible) refresh() }
 
-    Column {
-        Text(
-            t(if (needed) "Allow access if your domain points to a server on your home network."
-              else "Local network access allowed"),
-            style = MaterialTheme.typography.bodyMedium,
-        )
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth().background(scheme.softAccent, MaterialTheme.shapes.medium)
+            .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(Icons.Outlined.Wifi, null, Modifier.size(20.dp), tint = scheme.onSoftAccent)
+            Text(
+                t(if (needed) "Allow access if your domain points to a server on your home network."
+                  else "Local network access allowed"),
+                color = scheme.onSurface,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         TextButton(
             onClick = {
                 if (needed && !denied) request.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
@@ -56,6 +71,8 @@ internal fun LocalNetworkAccess(h: Hub, enabled: Boolean = true) {
                 )
             },
             enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.textButtonColors(contentColor = scheme.onSoftAccent),
         ) {
             Text(t(if (needed && !denied) "Allow local network access" else "Manage app permissions"))
         }
