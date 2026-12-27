@@ -75,7 +75,7 @@ class Calls(val hub: Hub) {
     private fun receiveStream(event: RoomEvent.DataReceived) {
         val sender = event.participant ?: return
         val id = sender.identity?.value ?: return
-        if (event.encryptionType != LivekitModels.Encryption.Type.GCM ||
+        if (event.encryptionType !== LivekitModels.Encryption.Type.GCM ||
             event.participantIdentity != id || event.data.size !in 1..1275 ||
             !streamVisible(id) || sender.getTrackPublication(Track.Source.SCREEN_SHARE) == null ||
             sender.getTrackPublication(Track.Source.SCREEN_SHARE_AUDIO) != null
