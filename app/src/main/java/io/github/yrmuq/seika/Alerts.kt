@@ -30,9 +30,11 @@ class Alerts(val h: Hub) {
     private val rings = mutableSetOf<String>()
     private val cancelled = linkedSetOf<String>()
 
+    private val appName by lazy { app.applicationInfo.loadLabel(app.packageManager).toString() }
+
     private fun channels() {
         nm.createNotificationChannel(
-            NotificationChannel("connection", "Seika", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel("connection", appName, NotificationManager.IMPORTANCE_LOW)
         )
         nm.createNotificationChannel(
             NotificationChannel("messages", t("Messages"), NotificationManager.IMPORTANCE_DEFAULT)
@@ -104,14 +106,14 @@ class Alerts(val h: Hub) {
             Notification.Builder(app, "connection")
                 .setSmallIcon(R.drawable.status)
                 .setOngoing(true)
-                .setContentTitle("Seika")
+                .setContentTitle(appName)
                 .setContentText(t(if (a == null) "Connected" else "Call in progress"))
         val target = a ?: h.active
         if (target != null) builder.setContentIntent(intent(target, h.calls.chat))
         if (a != null)
             builder.setStyle(
                 Notification.CallStyle.forOngoingCall(
-                    Person.Builder().setName("Seika").build(),
+                    Person.Builder().setName(appName).build(),
                     PendingIntent.getBroadcast(
                         app,
                         1,
@@ -209,7 +211,7 @@ class Alerts(val h: Hub) {
                         channels()
                         val level = h.config.number(a.key + ".privacy", 0)
                         val styleMode = h.config["notification_style"].ifBlank { "a" }
-                        val sender = m.str("sender_name").ifBlank { "Seika" }
+                        val sender = m.str("sender_name").ifBlank { appName }
                         val msgTitle = m.str("title").trim()
                         val localBody = plainPreview(m.str("body"), t("Spoiler"), t("Hidden"))
                         val (headerLine, bodyText) =
@@ -222,7 +224,7 @@ class Alerts(val h: Hub) {
                             else t("New message")
                         val contentTitle =
                             when {
-                                level >= 2 -> "Seika"
+                                level >= 2 -> appName
                                 isGroup && level == 0 && headerLine.isNotEmpty() ->
                                     "$groupName · $sender: $headerLine"
                                 isGroup -> "$groupName · $sender"
@@ -301,7 +303,7 @@ class Alerts(val h: Hub) {
                             if (styleMode == "b") {
                                 val mePerson =
                                     Person.Builder()
-                                        .setName(a.user.str("display_name").ifBlank { "Seika" })
+                                        .setName(a.user.str("display_name").ifBlank { appName })
                                         .setKey(a.uid.ifBlank { a.key })
                                         .build()
                                 val senderKey =
@@ -408,7 +410,7 @@ class Alerts(val h: Hub) {
                 !rings.add(a.key + id)
         )
             return
-        val r = Incoming(a, chat, id, name.ifBlank { "Seika" })
+        val r = Incoming(a, chat, id, name.ifBlank { appName })
         h.incoming = r
         val reject =
             PendingIntent.getBroadcast(
@@ -429,7 +431,7 @@ class Alerts(val h: Hub) {
                     Notification.CallStyle.forIncomingCall(
                         Person.Builder()
                             .setName(
-                                if (h.config.number(a.key + ".privacy", 0) == 2) "Seika" else r.name
+                                if (h.config.number(a.key + ".privacy", 0) == 2) appName else r.name
                             )
                             .build(),
                         reject,

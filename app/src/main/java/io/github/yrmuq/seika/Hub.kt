@@ -376,7 +376,7 @@ class Hub(val app: Application) {
             )
         val body =
             json(
-                "client_id" to row.slot.substringAfterLast('/'),
+                "client_id" to receiptId(row.slot),
                 "body" to draft.str("body").ifBlank { draft.str("content") },
                 "attachments" to JSONArray(ids),
                 "shares" to shares,
@@ -522,12 +522,22 @@ class Hub(val app: Application) {
         }
         if (a === active) {
             reload()
-            if (current && (type.startsWith("message.") || type.startsWith("call."))) sync()
+            if (type == "sync.required" || (current && (type.startsWith("message.") || type.startsWith("call.")))) sync()
         } else
             task {
                 unread = unread + (a.key to a.list("chats").sumOf { it.unreadBadge() })
             }
     }
+}
+
+// Keep the enqueue time and 74 random bits stable across retries and upgrades.
+internal fun receiptId(slot: String): String {
+    val millis = slot.substringAfter('/').substringBefore('/').toLong()
+    val random = java.util.UUID.fromString(slot.substringAfterLast('/'))
+    return java.util.UUID(
+        (millis shl 16) or 0x7000L or (random.mostSignificantBits and 0xfffL),
+        random.leastSignificantBits,
+    ).toString()
 }
 
 // Rebuild the visible window up to the oldest cached ID, including any offline gap.

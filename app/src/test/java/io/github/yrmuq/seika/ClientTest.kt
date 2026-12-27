@@ -9,6 +9,15 @@ import org.junit.Test
 
 class ClientTest {
     @Test
+    fun retriesKeepTheSameReceipt() {
+        val slot = "out/1798378410000/" + uuid()
+        val key = receiptId(slot)
+        assertEquals(7, java.util.UUID.fromString(key).version())
+        assertEquals(key, receiptId(slot))
+        assertNotEquals(key, receiptId("out/1798378410000/" + uuid()))
+    }
+
+    @Test
     fun historyRepairsOfflineGapAndDropsStaleRows() = kotlinx.coroutines.runBlocking {
         fun message(i: Int) = json("id" to i.toString().padStart(4, '0'), "body" to "new")
         val remote = (1..321).filter { it != 7 }.map(::message)
