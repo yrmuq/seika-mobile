@@ -202,6 +202,7 @@ class Calls(val hub: Hub) {
                 update()
                 subscribe()
                 announce()
+                val connectedId = connection
                 heartbeat =
                     hub.scope.launch {
                         while (isActive) {
@@ -211,8 +212,9 @@ class Calls(val hub: Hub) {
                                 a.post("chats/$id/call/connected?connection=$connection")
                             }
                                 .onFailure {
-                                    if (it is retrofit2.HttpException && it.code() in 400..499)
-                                        hub.task { end() }
+                                    if (it is retrofit2.HttpException && it.code() in listOf(401, 403, 404, 409)) {
+                                        hub.task { if (owner === a && connection == connectedId) end() }
+                                    }
                                 }
                         }
                     }

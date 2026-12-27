@@ -17,7 +17,7 @@
 
 Seika Mobile is a Kotlin and Jetpack Compose client for [Seika Server](https://github.com/yrmuq/seika-server). It runs natively on Android and manages separate sessions for accounts on different servers.
 
-<p align="center"><img src="assets/screenshot.webp" alt="screenshot" width="59%"></p>
+<table align="center"><tr><td align="center"><img src="assets/screenshot-dark.webp" alt="Dark Theme"><br>Dark Theme</td><td align="center"><img src="assets/screenshot-light.webp" alt="Light Theme"><br>Light Theme</td></tr></table>
 
 ## Features
 

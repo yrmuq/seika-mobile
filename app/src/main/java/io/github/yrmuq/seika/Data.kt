@@ -200,6 +200,7 @@ class Account(val data: Obj, private val vault: Vault) {
 
     @Volatile private var access = data.str("access_token")
     @Volatile var removed = false
+    @Volatile var signingOut = false
     val sending = Mutex()
     private val lock = Mutex()
     private val client =

@@ -136,8 +136,10 @@ class Alerts(val h: Hub) {
         jobs.forEach { it.cancel() }
         posted.entries.removeAll { it.key.startsWith(a.key + ":") }
         h.incoming?.takeIf { it.account === a }?.let { cancelCall(a, it.call) }
-        nm.activeNotifications.filter { it.tag?.startsWith(a.key) == true }
-            .forEach { nm.cancel(it.tag, it.id) }
+        runCatching {
+            nm.activeNotifications.filter { it.tag?.startsWith(a.key) == true }
+                .forEach { nm.cancel(it.tag, it.id) }
+        }
         File(app.cacheDir, "notify_media").listFiles()?.filter { it.name.startsWith(a.key + "_") }
             ?.forEach { it.delete() }
     }
@@ -173,7 +175,7 @@ class Alerts(val h: Hub) {
         collapse: String = "",
         bypassMute: Boolean = false,
     ) {
-        if (!h.ready || a.removed || item.isEmpty() || priority == "silent") return
+        if (!h.ready || a.removed || a.signingOut || item.isEmpty() || priority == "silent") return
         val delivery = a.key + ":" + item
         if (delivery in posted) return
         val critical = priority == "critical"
@@ -384,7 +386,7 @@ class Alerts(val h: Hub) {
                                 else -> a.key + ":msg:" + item
                             }
                         coroutineContext.ensureActive()
-                        if (a.removed || delivery in posted) return@launch
+                        if (a.removed || a.signingOut || delivery in posted) return@launch
                         nm.notify(notifyTag, 2, builder.build())
                         posted[delivery] = notifyTag
                         if (posted.size > 512) posted.remove(posted.keys.first())
@@ -403,7 +405,7 @@ class Alerts(val h: Hub) {
 
     fun ring(a: Account, chat: String, id: String, name: String) {
         if (
-            a.removed ||
+            a.removed || a.signingOut ||
                 id.isBlank() ||
                 a.key + id in cancelled ||
                 id == h.calls.call ||

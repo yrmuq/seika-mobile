@@ -73,6 +73,9 @@ class Hub(val app: Application) {
     private var typing: Job? = null
     private var listJob: Job? = null
     private var syncJob: Job? = null
+    private var syncPending = false
+    private var olderPending = false
+    private var historyGeneration = 0
     private var lastRead = ""
     var chatRevision by mutableIntStateOf(0)
     val chat
@@ -148,13 +151,15 @@ class Hub(val app: Application) {
     }
 
     fun logout(a: Account) = task {
+        a.signingOut = true
+        WorkManager.getInstance(app).cancelUniqueWork("send/${a.key}")
+        alerts.clearAccount(a)
         if (calls.owner === a) calls.end()
         listening.stop()
         recorder.stop(true)
         disconnect(a)
         runCatching { a.request("push/device?installation_id=${a.key}", "DELETE") }
         runCatching { a.post("auth/logout", json("refresh_token" to a.data.str("refresh_token"))) }
-        WorkManager.getInstance(app).cancelUniqueWork("send/${a.key}")
         a.sending.withLock { a.forget() }
         alerts.clearAccount(a)
         accounts = accounts - a
@@ -170,7 +175,10 @@ class Hub(val app: Application) {
     }
 
     fun open(id: String) {
+        historyGeneration++
         syncJob?.cancel()
+        syncPending = false
+        olderPending = false
         hasOlder = false
         selected = id
         messages = emptyList()
@@ -181,7 +189,10 @@ class Hub(val app: Application) {
         if (chat?.optBoolean("manual_unread") == true) task { chatAction(a, listOf(id), "open") }
         syncJob = task {
             db.get(a.key, "history/$id")?.let { messages = JSONArray(it).objects() }
-            if (selected == id && active === a) sync()
+            if (selected == id && active === a) {
+                syncJob = null
+                sync()
+            }
         }
     }
 
@@ -239,18 +250,26 @@ class Hub(val app: Application) {
             return
         }
         val a = active ?: return
-        val previous = messages
-        val first = previous.firstOrNull()?.id
-        if (older && (first == null || !hasOlder)) return
-        syncJob?.cancel()
+        if (older && (!hasOlder || messages.isEmpty())) return
+        if (syncJob?.isActive == true) {
+            if (older) olderPending = true else syncPending = true
+            return
+        }
+        val generation = historyGeneration
         syncJob = task {
-            val result = historyWindow(previous, older) { before ->
-                a.list("chats/$chat/messages?limit=100" + (before?.let { "&before=$it" } ?: ""))
-            }
-            if (selected != chat || active !== a) return@task
-            hasOlder = result.second
-            messages = result.first
-            db.put(Local(a.key, "history/$chat", JSONArray(messages.takeLast(250)).toString()))
+            var loadOlder = older
+            do {
+                if (loadOlder) olderPending = false else syncPending = false
+                val result = historyWindow(messages, loadOlder) { before ->
+                    a.list("chats/$chat/messages?limit=100" + (before?.let { "&before=$it" } ?: ""))
+                }
+                if (generation != historyGeneration || selected != chat || active !== a) return@task
+                hasOlder = result.second
+                messages = result.first
+                db.put(Local(a.key, "history/$chat", JSONArray(messages.takeLast(250)).toString()))
+                loadOlder = olderPending && hasOlder
+                if (!hasOlder) olderPending = false
+            } while (generation == historyGeneration && (syncPending || loadOlder))
         }
     }
 
@@ -301,6 +320,7 @@ class Hub(val app: Application) {
         json("filename" to file.name, "size_bytes" to file.length(), "local" to file.absolutePath)
 
     suspend fun enqueue(a: Account, chat: String, draft: Obj) {
+        if (a.removed || a.signingOut) return
         val slot = "out/${System.currentTimeMillis()}/${uuid()}"
         val restore = draft.remove("original") as? Obj
         db.stage(Local(a.key, slot, draft.put("chat", chat).toString()), chat, restore?.toString())
@@ -336,7 +356,7 @@ class Hub(val app: Application) {
         for (row in db.queue(a.key)) {
             if (only != null && only != row.slot) continue
             a.sending.withLock {
-                if (a.removed) return
+                if (a.removed || a.signingOut) return
                 val draft = Obj(db.get(a.key, row.slot) ?: return@withLock)
                 if (only == null && !retry && draft.has("failure")) return@withLock
                 draft.remove("failure")
@@ -359,11 +379,15 @@ class Hub(val app: Application) {
         val chat = draft.getString("chat")
         val files = draft.items("attachments")
         val ids = files.map { f ->
+            val uploaded = f.optLong("uploaded_at", row.slot.substringAfter('/').substringBefore('/').toLongOrNull() ?: 0L)
+            if (f.str("local").isNotBlank() && System.currentTimeMillis() - uploaded >= TimeUnit.DAYS.toMillis(7)) {
+                f.remove("id")
+            }
             f.id.ifBlank {
                 val file = File(f.getString("local"))
                 require(isInsideStaging(file, staging(a)))
                 val id = a.upload(chat, file).getString("id")
-                f.put("id", id)
+                f.put("id", id).put("uploaded_at", System.currentTimeMillis())
                 db.put(row.copy(value = draft.toString()))
                 id
             }

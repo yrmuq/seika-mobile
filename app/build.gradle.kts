@@ -31,7 +31,11 @@ android {
             manifestPlaceholders["appLabel"] = "Seika dev"
             matchingFallbacks += "release"
         }
-        debug { applicationIdSuffix = ".debug" }
+        debug {
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "Seika dev"
+            versionNameSuffix = "-dev.local"
+        }
     }
     buildFeatures {
         compose = true

@@ -828,9 +828,13 @@ fun Profile(h: Hub, a: Account, c: Obj, close: () -> Unit) {
                         h.reload()
                     }
                 }
-                if (v.str("status") != "open" ||
+                val closed = v.str("status") != "open" ||
                     runCatching { !java.time.Instant.parse(v.str("expires_at")).isAfter(java.time.Instant.now()) }.getOrDefault(true)
-                ) continue
+                if (closed) {
+                    if (v.items("options").isEmpty()) Text("✓ " + v.optInt("yes_votes") + "   × " + v.optInt("no_votes"))
+                    v.items("options").forEach { o -> Text(o.str("label") + " · " + o.optInt("votes")) }
+                    continue
+                }
                 if (v.items("options").isEmpty())
                     Row {
                         TextButton({ cast(json("approve" to true)) }) {
