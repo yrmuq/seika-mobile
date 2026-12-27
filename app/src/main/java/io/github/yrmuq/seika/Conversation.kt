@@ -257,7 +257,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                     title,
                     s.metric("header_avatar"),
                 )
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(Modifier.weight(1f).padding(vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         title,
                         color = scheme.onSurface,
@@ -285,7 +285,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                             fontSize = s.metric("status").sp,
                             lineHeight = 1.3.em,
                             fontWeight = FontWeight.Medium,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                 }

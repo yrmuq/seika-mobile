@@ -37,6 +37,7 @@ Input | Action
 Hold Send | Record a voice note. Slide up to lock recording or left to cancel.
 Release Send | Attach the recording for review.
 Tap Send | Send the draft including its attachments.
+Tap the search field or pull down at the top | Focus chat search.
 Swipe the chat list | Switch between the available categories.
 Scroll toward older messages | History loads automatically near the top. Tap **Earlier messages** to retry if needed.
 Tap a section heading | Collapse or expand the section.
