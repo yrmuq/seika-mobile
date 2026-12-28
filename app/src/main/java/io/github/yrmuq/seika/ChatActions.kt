@@ -25,6 +25,7 @@ import androidx.compose.ui.focus.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -79,14 +80,21 @@ internal fun SegmentedPill(
     onSelect: (Int) -> Unit,
 ) {
     val s = LocalContext.current.hub.config
-    val surface = MaterialTheme.colorScheme.surfaceContainer
-    val pill = MaterialTheme.colorScheme.primary
+    val scheme = MaterialTheme.colorScheme
+    val surface = scheme.surfaceContainerHigh
+    val edge = when {
+        s.appearance.fixed -> lerp(surface, scheme.outlineVariant, .5f)
+        surface == Color(0xffe3ebf6) -> Color(0xffcfdced)
+        else -> scheme.outlineVariant
+    }
+    val pill = scheme.secondary
     val count = labels.size.coerceAtLeast(1)
     Box(
         modifier
             .fillMaxWidth()
             .clip(CircleShape)
             .background(surface)
+            .border(1.dp, edge, CircleShape)
             .padding(4.dp)
     ) {
         Box(
@@ -120,8 +128,8 @@ internal fun SegmentedPill(
                     fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                     letterSpacing = (-.2).sp,
                     color =
-                        if (active) MaterialTheme.colorScheme.onPrimary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        if (active) scheme.onSecondary
+                        else scheme.onSurfaceVariant.readableOn(surface, scheme.onSurface),
                 )
             }
         }
@@ -135,7 +143,6 @@ internal fun SearchPill(
     autofocus: Boolean = true,
     modifier: Modifier = Modifier.padding(12.dp, 6.dp),
     placeholder: String = "Search",
-    onFocus: (Boolean) -> Unit = {},
     close: (() -> Unit)? = null,
 ) {
     val s = LocalContext.current.hub.config
@@ -155,10 +162,7 @@ internal fun SearchPill(
             .background(scheme.surfaceContainer)
             .then(if (focused) Modifier.border(2.dp, scheme.primary, CircleShape) else Modifier)
             .focusRequester(focus)
-            .onFocusChanged {
-                focused = it.isFocused
-                onFocus(it.isFocused)
-            }
+            .onFocusChanged { focused = it.isFocused }
             .pointerInput(close != null) {
                 if (currentClose == null) return@pointerInput
                 var drag = 0f
@@ -195,9 +199,10 @@ internal fun SearchPill(
                         )
                     input()
                 }
-                if (value.isNotEmpty())
-                    IconButton({ change("") }) {
-                        Icon(Icons.Default.Close, t("Clear search"), Modifier.size(19.dp))
+                if (value.isNotEmpty() || close != null)
+                    IconButton({ if (value.isEmpty()) close?.invoke() else change("") }) {
+                        Icon(Icons.Default.Close, t(if (value.isEmpty()) "Close" else "Clear search"),
+                            Modifier.size(19.dp))
                     }
             }
         },

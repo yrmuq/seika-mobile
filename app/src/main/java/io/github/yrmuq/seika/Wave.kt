@@ -170,8 +170,8 @@ fun VoicePlayer(h: Hub, a: Account, f: Obj, local: Boolean, save: () -> Unit) {
                 onClick = { begin() },
                 modifier = Modifier.size(48.dp),
                 colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = scheme.primary,
-                    contentColor = scheme.onPrimary,
+                    containerColor = scheme.secondary,
+                    contentColor = scheme.onSecondary,
                 ),
             ) {
                 Icon(

@@ -184,11 +184,8 @@ fun Preferences(h: Hub, a: Account, close: () -> Unit) {
                     }
                     HorizontalDivider(Modifier.padding(vertical = 8.dp), color = scheme.outlineVariant)
                     for ((title, icon) in sections) {
-                        if (title == "Notifications" || title == "About")
-                            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = scheme.outlineVariant)
                         Row(
-                            Modifier.fillMaxWidth().heightIn(min = 58.dp)
-                                .clip(MaterialTheme.shapes.medium)
+                            Modifier.fillMaxWidth().heightIn(min = 54.dp)
                                 .clickable { tab = title }.padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -196,13 +193,12 @@ fun Preferences(h: Hub, a: Account, close: () -> Unit) {
                             Icon(
                                 icon,
                                 null,
-                                Modifier.size(38.dp)
-                                    .background(scheme.softAccent, MaterialTheme.shapes.small)
-                                    .padding(8.dp),
-                                tint = scheme.onSoftAccent,
+                                Modifier.size(24.dp),
+                                tint = scheme.onSurfaceVariant,
                             )
                             Text(t(title), fontSize = s.metric("menu").sp, fontWeight = FontWeight.SemiBold)
                         }
+                        HorizontalDivider(Modifier.padding(start = 50.dp), color = scheme.outlineVariant)
                     }
                 }
             } else
@@ -297,23 +293,19 @@ fun Preferences(h: Hub, a: Account, close: () -> Unit) {
                                 }
                         }
                         "Appearance" -> {
-                            PalettePreview()
-                            Choice(
-                                "Theme",
-                                s["theme"],
-                                mapOf("" to "System", "dark" to "Dark", "light" to "Light"),
-                            ) {
-                                s["theme"] = it
-                            }
+                            ThemePicker(s)
+                            PalettePreview(s)
                             Text(t("Preview lines"), fontWeight = FontWeight.SemiBold)
                             SegmentedPill(
                                 listOf("1", "2", "3", "4"),
                                 s.number("preview_lines", 1).coerceIn(1, 4) - 1,
                             ) { s["preview_lines"] = (it + 1).toString() }
-                            Toggle(s, "material", "Material You")
-                            if (!s.flag("material")) {
-                                HorizontalDivider(color = scheme.outlineVariant)
-                                ThemeColors(s)
+                            if (!s.appearance.fixed) {
+                                Toggle(s, "material", "Material You")
+                                if (!s.flag("material")) {
+                                    HorizontalDivider(color = scheme.outlineVariant)
+                                    ThemeColors(s)
+                                }
                             }
                         }
                         "Sound" -> {

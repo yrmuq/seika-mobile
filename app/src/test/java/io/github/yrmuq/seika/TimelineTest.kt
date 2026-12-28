@@ -1,0 +1,78 @@
+package io.github.yrmuq.seika
+
+import androidx.compose.ui.graphics.Color
+import java.time.LocalDate
+import java.time.ZoneOffset
+import org.json.JSONArray
+import org.junit.Assert.*
+import org.junit.Test
+
+class TimelineTest {
+    @Test
+    fun automaticAppearanceFollowsSystemAndFixedModesRoundTrip() {
+        assertEquals(Appearance.Light, Appearance.read("").resolve(false))
+        assertEquals(Appearance.Dark, Appearance.read("unknown").resolve(true))
+        assertFalse(Appearance.read("dark").fixed)
+        assertFalse(Appearance.read("light").fixed)
+        for (choice in Appearance.entries) {
+            assertEquals(choice, Appearance.read(choice.key))
+            if (choice != Appearance.System) {
+                assertEquals(choice, choice.resolve(true))
+                assertEquals(choice, choice.resolve(false))
+            }
+        }
+        assertTrue(Appearance.read("rose-white").fixed)
+        assertTrue(Appearance.read("rose-black").fixed)
+    }
+
+    @Test
+    fun fixedThemesKeepTheirOwnColorsInBothSystemModes() {
+        for (dark in listOf(false, true)) {
+            val white = Appearance.RoseWhite.palette(dark)
+            val black = Appearance.RoseBlack.palette(dark)
+            assertEquals(Color(0xfffff8f7), white.background)
+            assertEquals(Color(0xfff3a4a1), white.secondary)
+            assertEquals(Color(0xfff5dddb), white.surfaceContainerHigh)
+            assertEquals(Color(0xff130c0c), black.background)
+            assertEquals(Color(0xff764543), black.secondary)
+            assertEquals(Color(0xff302222), black.surfaceContainerHigh)
+            val graphite = Appearance.Dark.palette(dark)
+            assertEquals(Color(0xff18191b), graphite.background)
+            assertEquals(Color(0xff202124), graphite.surfaceContainerLow)
+            assertEquals(Color(0xff242528), graphite.surface)
+            assertEquals(Color(0xff333943), graphite.softAccent)
+        }
+    }
+
+    @Test
+    fun headersUseLocalCalendarAndOnlyMarkDayBoundaries() {
+        val today = LocalDate.of(2026, 1, 1)
+        val zone = ZoneOffset.ofHours(3)
+        val yesterday = "2025-12-31T20:59:59Z"
+        val midnight = "2025-12-31T21:00:00Z"
+        assertEquals("Today", dateHeading(midnight, yesterday, today, zone))
+        assertEquals("", dateHeading("2026-01-01T04:20:00Z", midnight, today, zone))
+        assertEquals("Yesterday", dateHeading(yesterday, null, today, zone))
+        assertEquals("30.12.2025", dateHeading("2025-12-30T00:00:00Z", null, today, zone))
+        assertEquals("", dateHeading("invalid", null, today, zone))
+    }
+
+    @Test
+    fun aBotAndMemberWithTheSameIdUseTheirOwnNamesAndAvatars() {
+        val member = json("user_id" to "a", "display_name" to "Ada")
+        val bot = json("bot_id" to "a", "name" to "Weather")
+        val authors = MessageAuthors(json(
+            "members" to JSONArray().put(member).put(json("display_name" to "No ID")),
+            "bots" to JSONArray().put(bot),
+        ))
+        val human = json("sender_user_id" to "a")
+        val automated = json("sender_bot_id" to "a")
+        assertSame(member, authors.sender(human))
+        assertSame(bot, authors.sender(automated))
+        assertEquals("Ada", authors.name(human, member))
+        assertEquals("Weather", authors.name(automated, bot))
+        val former = json("sender_name" to "Former member")
+        assertNull(authors.sender(former))
+        assertEquals("Former member", authors.name(former, null))
+    }
+}

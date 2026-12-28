@@ -14,13 +14,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -309,11 +307,11 @@ fun Conversation(h: Hub, a: Account, id: String) {
                     }
                 },
                 colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = scheme.softAccent,
-                    contentColor = scheme.onSoftAccent,
+                    containerColor = scheme.callGreen,
+                    contentColor = scheme.onTertiary,
                 ),
             ) {
-                Icon(Icons.Outlined.Call, t("Call"), Modifier.size(22.dp))
+                Icon(Icons.Default.Call, t("Call"), Modifier.size(22.dp))
             }
     }
     HorizontalDivider(color = scheme.outlineVariant)
@@ -392,8 +390,10 @@ fun Conversation(h: Hub, a: Account, id: String) {
                 .debounce(250)
                 .collect { if (h.selected == id) h.read(it) }
     }
+    val authors = remember(chat) { MessageAuthors(chat) }
+    val today = LocalToday.current
     Column(
-        Modifier.fillMaxSize().conversationBackdrop(scheme),
+        Modifier.fillMaxSize().background(scheme.background),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.weight(1f).widthIn(max = 1000.dp)) {
@@ -402,10 +402,25 @@ fun Conversation(h: Hub, a: Account, id: String) {
                 list,
                 overscrollEffect = null,
                 reverseLayout = true,
-                contentPadding = PaddingValues(horizontal = 13.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(11.dp),
+                contentPadding = PaddingValues(horizontal = s.metric("card_padding").dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(17.dp),
             ) {
-                items(filtered, key = { it.id }) { msg -> Bubble(h, a, msg, d) }
+                itemsIndexed(filtered, key = { _, msg -> msg.id }) { index, msg ->
+                    val created = msg.str("created_at")
+                    val previous = filtered.getOrNull(index + 1)?.str("created_at")
+                    val heading = remember(created, previous, today) { dateHeading(created, previous, today) }
+                    if (heading.isNotEmpty())
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            HorizontalDivider(Modifier.weight(1f), color = scheme.outlineVariant)
+                            Text(heading, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                            HorizontalDivider(Modifier.weight(1f), color = scheme.outlineVariant)
+                        }
+                    Bubble(h, a, msg, d, authors)
+                }
                 if (current && h.hasOlder && !search)
                     item {
                         TextButton({ earlier() }, enabled = !h.loadingOlder) {
@@ -480,8 +495,9 @@ fun Conversation(h: Hub, a: Account, id: String) {
             Column(
                 Modifier.widthIn(max = 1000.dp).fillMaxWidth()
                     .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
-                    .shadow(2.dp, RoundedCornerShape(28.dp))
-                    .background(scheme.surface)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(scheme.surfaceContainer)
+                    .border(1.dp, scheme.outlineVariant, RoundedCornerShape(16.dp))
                     .padding(5.dp),
             ) {
             if (d.reply.isNotEmpty() || d.edit.isNotEmpty())
@@ -747,13 +763,13 @@ fun Conversation(h: Hub, a: Account, id: String) {
                 ) {
                     val empty = d.text.isBlank() && d.files.isEmpty() && d.shares.isEmpty()
                     Box(
-                        Modifier.size(44.dp).background(scheme.primary, CircleShape),
+                        Modifier.size(44.dp).clip(CircleShape).background(scheme.secondary),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             if (empty) Icons.Outlined.Mic else Icons.Default.Send,
                             t(if (empty) "Microphone" else "Send"),
-                            tint = scheme.onPrimary,
+                            tint = scheme.onSecondary,
                         )
                     }
                 }
@@ -860,7 +876,7 @@ private fun MessageStamp(
                     else if (chat?.str("kind") == "group" && readers.size == others.size) "✓✓" else "✓",
                     Modifier.clickable { show = !show },
                     fontSize = font,
-                    color = color,
+                    color = MaterialTheme.colorScheme.onSoftAccent,
                     lineHeight = 1.3.em,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -878,7 +894,13 @@ private fun MessageStamp(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
+internal fun Bubble(
+    h: Hub,
+    a: Account,
+    m: Obj,
+    d: Draft,
+    authors: MessageAuthors = MessageAuthors(h.chats.firstOrNull { it.id == d.chat }),
+) {
     val mine = m.str("sender_user_id") == a.uid
     val call = m.optJSONObject("call_history")
     var menu by remember { mutableStateOf(false) }
@@ -897,7 +919,7 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
             }
             .orEmpty()
     val time = runCatching { Instant.parse(m.str("created_at")) }.getOrDefault(Instant.EPOCH)
-    val chat = h.chats.firstOrNull { it.id == d.chat }
+    val chat = authors.chat
     val s = h.config
     val group = chat?.str("kind") == "group"
     if (call != null) {
@@ -913,228 +935,187 @@ fun Bubble(h: Hub, a: Account, m: Obj, d: Draft) {
         }
     val hasButtons = validButtons.isNotEmpty()
     val scheme = MaterialTheme.colorScheme
-    val background = if (mine) scheme.primaryContainer else scheme.secondaryContainer
-    val foreground = if (mine) scheme.onPrimaryContainer else scheme.onSecondaryContainer
-    val meta = (if (mine) foreground.copy(alpha = .92f) else scheme.onSurfaceVariant)
-        .readableOn(background, foreground)
-    val bubbleShape =
-        RoundedCornerShape(
-            topStart = 20.dp,
-            topEnd = 20.dp,
-            bottomStart = if (hasButtons) 4.dp else if (mine) 20.dp else 6.dp,
-            bottomEnd = if (hasButtons) 4.dp else if (mine) 6.dp else 20.dp,
-        )
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
-    ) {
-        Column(
-            Modifier.widthIn(max = 720.dp).fillMaxWidth(.86f)
-                .wrapContentWidth(if (mine) Alignment.End else Alignment.Start)
-                .let { if (hasButtons) it.width(IntrinsicSize.Max) else it },
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Box(if (hasButtons) Modifier.fillMaxWidth() else Modifier) {
-            Surface(
-                (if (hasButtons) Modifier.fillMaxWidth() else Modifier)
-                    .pointerInput(m.id) {
-                        detectTapGestures(
-                            onLongPress = { pos ->
-                                tapPos = pos
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                menu = true
-                            }
-                        )
-                    },
-                shape = bubbleShape,
-                color = background,
-                contentColor = foreground,
-            ) {
+    val sender = if (mine) a.user else authors.sender(m)
+    val author = if (mine) t("You") else authors.name(m, sender)
+    val paint = s.messageColor(mine)
+    val background = paint ?: scheme.background
+    val foreground = paint?.ink() ?: scheme.onBackground
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Avatar(a, sender, author, s.metric("message_avatar"))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Box(Modifier.fillMaxWidth()) {
                 Column(
-                    Modifier.let {
-                            if (hasButtons) it.fillMaxWidth() else it.width(IntrinsicSize.Max)
-                        }
-                        .padding(s.metric("card_padding").dp, 10.dp)
-                ) {
-                if (group && !mine)
-                    Row(
-                        Modifier.padding(bottom = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        val sender =
-                            chat?.items("members")?.find {
-                                it.str("user_id") == m.str("sender_user_id")
-                            }
-                                ?: chat?.items("bots")?.find {
-                                    it.str("bot_id") == m.str("sender_bot_id")
+                    Modifier.fillMaxWidth()
+                        .pointerInput(m.id) {
+                            detectTapGestures(
+                                onLongPress = { pos ->
+                                    tapPos = pos
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    menu = true
                                 }
-                        Avatar(a, sender, m.str("sender_name"), s.metric("message_avatar"))
+                            )
+                        },
+                ) {
+                    FlowRow(
+                        Modifier.fillMaxWidth().padding(bottom = s.metric("message_footer_gap").dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            m.str("sender_name"),
+                            author,
                             fontWeight = FontWeight.Bold,
                             fontSize = s.metric("author").sp,
-                            color = scheme.onSoftAccent.readableOn(background, foreground),
+                            lineHeight = 1.32.em,
+                            color = if (mine) scheme.onSoftAccent else scheme.onBackground,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        MessageStamp(s, a, m, chat, time, mine,
+                            scheme.onSurfaceVariant.readableOn(scheme.background, scheme.onBackground))
                     }
-                m.optJSONObject("quote")?.let {
-                    Surface(
-                        Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                    ) {
-                        Row(
-                            Modifier.height(IntrinsicSize.Min).padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    CompositionLocalProvider(LocalContentColor provides foreground) {
+                        Column(
+                            if (paint == null) Modifier.fillMaxWidth()
+                            else Modifier.fillMaxWidth().background(paint, MaterialTheme.shapes.small).padding(8.dp)
                         ) {
-                            Box(
-                                Modifier.width(3.dp)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(scheme.primary.readableOn(scheme.tertiaryContainer, scheme.onTertiaryContainer))
-                            )
-                            Column {
+                            m.optJSONObject("quote")?.let {
+                                Surface(
+                                    Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                ) {
+                                    Row(
+                                        Modifier.height(IntrinsicSize.Min).padding(horizontal = 8.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Box(
+                                            Modifier.width(3.dp)
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(scheme.primary.readableOn(scheme.tertiaryContainer, scheme.onTertiaryContainer))
+                                        )
+                                        Column {
+                                            Text(
+                                                it.str("name"),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = s.metric("preview").sp,
+                                            )
+                                            Text(
+                                                plainPreview(it.str("text")),
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                fontSize = s.metric("preview").sp,
+                                                color = scheme.onTertiaryContainer.copy(alpha = .85f)
+                                                    .readableOn(scheme.tertiaryContainer, scheme.onTertiaryContainer),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            m.str("title").takeIf { it.isNotBlank() }?.let { title ->
                                 Text(
-                                    it.str("name"),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    title,
+                                    Modifier.padding(bottom = 6.dp),
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = s.metric("preview").sp,
-                                )
-                                Text(
-                                    plainPreview(it.str("text")),
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    fontSize = s.metric("preview").sp,
-                                    color = scheme.onTertiaryContainer.copy(alpha = .85f)
-                                        .readableOn(scheme.tertiaryContainer, scheme.onTertiaryContainer),
+                                    fontSize = s.metric("message").sp,
                                 )
                             }
-                        }
-                    }
-                }
-                m.str("title").takeIf { it.isNotBlank() }?.let { title ->
-                    Text(
-                        title,
-                        Modifier.padding(bottom = 6.dp),
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = s.metric("message").sp,
-                    )
-                }
-                val imageFile = m.str("image_file")
-                val imageUrl = m.str("image_url")
-                val attachments = m.items("attachments")
-                val shares = m.items("shares")
-                val inlineStamp = text.isNotBlank() && imageFile.isBlank() && imageUrl.isBlank() &&
-                    attachments.isEmpty() && shares.isEmpty()
-                if (inlineStamp) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-                        verticalArrangement = Arrangement.spacedBy(s.metric("message_footer_gap").dp),
-                    ) {
-                        Column { Formatted(h, text, background = background) }
-                        Box(Modifier.align(Alignment.Bottom)) {
-                            MessageStamp(s, a, m, chat, time, mine, meta)
-                        }
-                    }
-                } else if (text.isNotBlank()) Formatted(h, text, background = background)
-                val hasAboveImage =
-                    (group && !mine) ||
-                        m.optJSONObject("quote") != null ||
-                        m.str("title").isNotBlank() ||
-                        text.isNotBlank()
-                if (imageFile.isNotBlank()) {
-                    var poster by
-                        remember(a.key, imageFile) { mutableStateOf(a.cachedFile(h.app, imageFile)) }
-                    LaunchedEffect(a.key, imageFile) {
-                        if (poster == null)
-                            poster = runCatching { a.file(h.app, imageFile) }.getOrNull()
-                    }
-                    poster?.let {
-                        if (hasAboveImage) Spacer(Modifier.height(10.dp))
-                        Picture(it, "file:${a.key}:$imageFile")
-                    }
-                } else if (imageUrl.isNotBlank() && web(imageUrl)) {
-                    var consent by remember(m.id, imageUrl) { mutableStateOf(false) }
-                    val allow = h.config.flag("external", true) || consent
-                    if (allow) {
-                        var poster by
-                            remember(imageUrl) {
-                                mutableStateOf(cachedLinkMedia(imageUrl, true, true)?.image)
+                            val imageFile = m.str("image_file")
+                            val imageUrl = m.str("image_url")
+                            val attachments = m.items("attachments")
+                            val shares = m.items("shares")
+                            if (text.isNotBlank()) Formatted(h, text, background = background)
+                            val hasAboveImage =
+                                m.optJSONObject("quote") != null ||
+                                    m.str("title").isNotBlank() ||
+                                    text.isNotBlank()
+                            if (imageFile.isNotBlank()) {
+                                var poster by
+                                    remember(a.key, imageFile) { mutableStateOf(a.cachedFile(h.app, imageFile)) }
+                                LaunchedEffect(a.key, imageFile) {
+                                    if (poster == null)
+                                        poster = runCatching { a.file(h.app, imageFile) }.getOrNull()
+                                }
+                                poster?.let {
+                                    if (hasAboveImage) Spacer(Modifier.height(10.dp))
+                                    Picture(it, "file:${a.key}:$imageFile")
+                                }
+                            } else if (imageUrl.isNotBlank() && web(imageUrl)) {
+                                var consent by remember(m.id, imageUrl) { mutableStateOf(false) }
+                                val allow = h.config.flag("external", true) || consent
+                                if (allow) {
+                                    var poster by
+                                        remember(imageUrl) {
+                                            mutableStateOf(cachedLinkMedia(imageUrl, true, true)?.image)
+                                        }
+                                    LaunchedEffect(imageUrl) {
+                                        if (poster == null)
+                                            poster =
+                                                runCatching { linkMedia(imageUrl, true, true)?.image }
+                                                    .getOrNull()
+                                    }
+                                    poster?.let {
+                                        if (hasAboveImage) Spacer(Modifier.height(10.dp))
+                                        Picture(it, "ext:$imageUrl")
+                                    }
+                                } else {
+                                    if (hasAboveImage) Spacer(Modifier.height(10.dp))
+                                    TextButton({ consent = true }) { Text(t("Load image"), color = foreground) }
+                                }
                             }
-                        LaunchedEffect(imageUrl) {
-                            if (poster == null)
-                                poster =
-                                    runCatching { linkMedia(imageUrl, true, true)?.image }
-                                        .getOrNull()
+                            for (f in attachments) Media(h, a, f, false)
+                            for (card in shares) ShareCard(h, a, m.id, card)
                         }
-                        poster?.let {
-                            if (hasAboveImage) Spacer(Modifier.height(10.dp))
-                            Picture(it, "ext:$imageUrl")
-                        }
-                    } else {
-                        if (hasAboveImage) Spacer(Modifier.height(10.dp))
-                        TextButton({ consent = true }) { Text(t("Load image"), color = foreground) }
                     }
                 }
-                for (f in attachments) Media(h, a, f, false)
-                for (card in shares) ShareCard(h, a, m.id, card)
-                if (!inlineStamp) {
-                    Spacer(Modifier.height(s.metric("message_footer_gap").dp))
-                    Box(Modifier.align(Alignment.End)) {
-                        MessageStamp(s, a, m, chat, time, mine, meta)
+                Box(Modifier.offset { IntOffset(tapPos.x.roundToInt(), tapPos.y.roundToInt()) }) {
+                    DropdownMenu(menu, { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(t("Reply")) },
+                            onClick = {
+                                menu = false
+                                d.reply = m.id
+                                d.save()
+                            },
+                        )
+                        if (text.isNotBlank()) {
+                            DropdownMenuItem(
+                                text = { Text(t("Copy")) },
+                                onClick = {
+                                    menu = false
+                                    clipboard.setText(AnnotatedString(text))
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(t("Select")) },
+                                onClick = {
+                                    menu = false
+                                    select = true
+                                },
+                            )
+                        }
+                        if (editable)
+                            DropdownMenuItem(
+                                text = { Text(t("Edit")) },
+                                onClick = {
+                                    menu = false
+                                    d.startEdit(m)
+                                },
+                            )
+                        if (mine)
+                            DropdownMenuItem(
+                                text = { Text(t("Delete")) },
+                                onClick = {
+                                    menu = false
+                                    confirm = true
+                                },
+                            )
                     }
                 }
             }
-        }
-            Box(Modifier.offset { IntOffset(tapPos.x.roundToInt(), tapPos.y.roundToInt()) }) {
-                DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem(
-                        text = { Text(t("Reply")) },
-                        onClick = {
-                            menu = false
-                            d.reply = m.id
-                            d.save()
-                        },
-                    )
-                    if (text.isNotBlank()) {
-                        DropdownMenuItem(
-                            text = { Text(t("Copy")) },
-                            onClick = {
-                                menu = false
-                                clipboard.setText(AnnotatedString(text))
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(t("Select")) },
-                            onClick = {
-                                menu = false
-                                select = true
-                            },
-                        )
-                    }
-                    if (editable)
-                        DropdownMenuItem(
-                            text = { Text(t("Edit")) },
-                            onClick = {
-                                menu = false
-                                d.startEdit(m)
-                            },
-                        )
-                    if (mine)
-                        DropdownMenuItem(
-                            text = { Text(t("Delete")) },
-                            onClick = {
-                                menu = false
-                                confirm = true
-                            },
-                        )
-                }
-            }
-        }
             if (hasButtons) {
                 val btnColors =
                     ButtonDefaults.buttonColors(

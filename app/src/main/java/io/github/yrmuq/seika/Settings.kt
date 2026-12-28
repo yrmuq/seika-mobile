@@ -52,7 +52,7 @@ val defaults =
         "tabs_height" to 44,
         "chat_header_height" to 64,
         "chat_row_height" to 75,
-        "message_footer_gap" to 6,
+        "message_footer_gap" to 4,
         "link_height" to 34,
         "site_icon" to 18,
         "chat_avatar" to 50,
@@ -61,7 +61,7 @@ val defaults =
         "card_width" to 146,
         "card_height" to 155,
         "profile_avatar" to 80,
-        "message_avatar" to 30,
+        "message_avatar" to 35,
         "people_avatar" to 44,
         "bot_avatar" to 72,
         "read_avatar" to 24,
@@ -79,7 +79,7 @@ val defaults =
         "section" to 13,
         "badge" to 12,
         "pin_digit" to 26,
-        "author" to 13,
+        "author" to 15,
         "filename" to 14,
         "bytes" to 12,
         "participant" to 15,
@@ -102,6 +102,7 @@ fun metricRange(k: String): IntRange =
         "site_icon" -> 12..60
         "badge" -> 9..28
         "chat_avatar" -> 23..100
+        "message_avatar" -> 9..70
         else -> defaults.getValue(k).let { (if (it < 32) 9 else it / 2)..it * 2 }
     }
 

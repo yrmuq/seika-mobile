@@ -2,20 +2,23 @@
 
 package io.github.yrmuq.seika
 
-import androidx.activity.compose.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
-import androidx.compose.material.icons.filled.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -24,88 +27,111 @@ import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Dialog
-import kotlinx.coroutines.*
 
 fun Color.ink() = if (luminance() > .179f) Color.Black else Color.White
 
-fun Settings.paint(key: String, fallback: Color) =
-    if (flag("material")) fallback else this[key].toIntOrNull()?.let { Color(it) } ?: fallback
+internal fun Settings.messageColor(mine: Boolean): Color? {
+    if (appearance.fixed || flag("material")) return null
+    return this[if (mine) "outgoing" else "incoming"].toIntOrNull()?.let { Color(it) }
+}
 
-fun customTheme(s: Settings, base: ColorScheme): ColorScheme {
-    if (s.flag("material")) {
-        val attach = base.surfaceContainer
-        return base.copy(tertiaryContainer = attach, onTertiaryContainer = base.onSurface)
-    }
-    val accent = s.paint("accent", base.primary)
-    val mine = s.paint("outgoing", base.primaryContainer)
-    val other = s.paint("incoming", base.secondaryContainer)
-    val attach = s.paint("attachment", base.tertiaryContainer)
+internal fun customTheme(s: Settings, base: ColorScheme): ColorScheme {
+    val accent = s["accent"].toIntOrNull()?.let { Color(it) }
+    val attach = s["attachment"].toIntOrNull()?.let { Color(it) }
+    if (accent == null && attach == null) return base
+    val selected = accent?.let { lerp(base.surface, it, .16f) } ?: base.secondaryContainer
+    val tint = accent?.readableOn(selected, base.onSurface) ?: base.onSecondaryContainer
     return base.copy(
-        primary = accent,
-        onPrimary = if (accent == base.primary) base.onPrimary else accent.ink(),
-        primaryContainer = mine,
-        onPrimaryContainer = if (mine == base.primaryContainer) base.onPrimaryContainer else mine.ink(),
-        secondaryContainer = other,
-        onSecondaryContainer = if (other == base.secondaryContainer) base.onSecondaryContainer else other.ink(),
-        tertiaryContainer = attach,
-        onTertiaryContainer = if (attach == base.tertiaryContainer) base.onTertiaryContainer else attach.ink(),
+        primary = accent ?: base.primary,
+        onPrimary = accent?.ink() ?: base.onPrimary,
+        secondary = accent ?: base.secondary,
+        onSecondary = accent?.ink() ?: base.onSecondary,
+        secondaryContainer = selected,
+        onSecondaryContainer = tint,
+        tertiaryContainer = attach ?: base.tertiaryContainer,
+        onTertiaryContainer = attach?.ink() ?: base.onTertiaryContainer,
     )
 }
 
 @Composable
-internal fun PalettePreview() {
+internal fun ThemePicker(s: Settings) {
+    val selected = s.appearance
+    val systemDark = isSystemInDarkTheme()
     val scheme = MaterialTheme.colorScheme
-    Box(
-        Modifier.fillMaxWidth()
-            .clip(MaterialTheme.shapes.large)
-            .background(Brush.verticalGradient(listOf(scheme.softAccent, scheme.surface)))
-            .border(1.dp, scheme.outlineVariant, MaterialTheme.shapes.large)
-    ) {
-        Canvas(Modifier.matchParentSize()) {
-            val w = size.width
-            val h = size.height
-            val tint = scheme.onSoftAccent
-            drawCircle(scheme.surface, h * .16f, Offset(w * .77f, h * .27f))
-            val ridge = Path().apply {
-                moveTo(0f, .52f * h)
-                lineTo(.13f * w, .29f * h)
-                lineTo(.28f * w, .58f * h)
-                lineTo(.52f * w, .34f * h)
-                lineTo(.65f * w, .49f * h)
-                lineTo(.83f * w, .22f * h)
-                lineTo(w, .49f * h)
-                lineTo(w, h)
-                lineTo(0f, h)
-                close()
-            }
-            drawPath(ridge, tint.copy(alpha = .14f))
-            val shore = Path().apply {
-                moveTo(0f, .45f * h)
-                quadraticBezierTo(.62f * w, h, w, .32f * h)
-                lineTo(w, .79f * h)
-                lineTo(0f, .79f * h)
-                close()
-            }
-            drawPath(shore, tint.copy(alpha = .19f))
+    val scale = LocalDensity.current.fontScale
+    Text(t("Theme"), fontWeight = FontWeight.SemiBold)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val choices = listOf(Appearance.Light, Appearance.Dark, Appearance.System,
+            Appearance.RoseWhite, Appearance.RoseBlack)
+        val rows = when {
+            maxWidth >= 500.dp * scale -> listOf(choices)
+            maxWidth >= 260.dp * scale -> listOf(choices.take(3), choices.drop(3))
+            else -> choices.chunked(2)
         }
-        Column(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Surface(
-                shape = RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp),
-                color = scheme.secondaryContainer,
-                contentColor = scheme.onSecondaryContainer,
-            ) {
-                Text(t("Replies"), Modifier.padding(14.dp, 9.dp))
+        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (row in rows) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (choice in row) {
+                    val chosen = selected == choice
+                    val sample = choice.palette(systemDark)
+                    val shape = MaterialTheme.shapes.small
+                    Column(
+                        Modifier.weight(1f)
+                            .clip(shape)
+                            .background(if (chosen) scheme.softAccent else scheme.surfaceContainer)
+                            .border(if (chosen) 2.dp else 1.dp,
+                                if (chosen) scheme.onSoftAccent else scheme.outlineVariant, shape)
+                            .selectable(chosen, role = Role.RadioButton) { s["theme"] = choice.key }
+                            .padding(6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(Modifier.fillMaxWidth().height(46.dp)
+                            .background(sample.background, MaterialTheme.shapes.extraSmall).padding(6.dp)) {
+                            if (choice == Appearance.System) {
+                                Icon(Icons.Default.BrightnessAuto, null, Modifier.align(Alignment.Center),
+                                    tint = sample.onBackground)
+                            } else {
+                                Box(Modifier.fillMaxWidth(.56f).height(14.dp)
+                                    .background(sample.surfaceContainerHigh, CircleShape))
+                                Box(Modifier.align(Alignment.BottomEnd).fillMaxWidth(.72f).height(14.dp)
+                                    .background(sample.secondary, CircleShape))
+                            }
+                            if (chosen) Icon(Icons.Default.Check, null,
+                                Modifier.align(Alignment.TopEnd).size(18.dp)
+                                    .background(scheme.onSoftAccent, CircleShape).padding(2.dp),
+                                tint = scheme.softAccent)
+                        }
+                        Text(t(choice.label), fontSize = 12.sp, lineHeight = 1.25.em,
+                            fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium,
+                            textAlign = TextAlign.Center,
+                            color = if (chosen) scheme.onSoftAccent else scheme.onSurface)
+                    }
+                }
             }
-            Surface(
-                Modifier.align(Alignment.End),
-                shape = RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp),
-                color = scheme.primaryContainer,
-                contentColor = scheme.onPrimaryContainer,
-            ) {
-                Text(t("Messages"), Modifier.padding(14.dp, 9.dp))
+        }
+    }
+}
+
+@Composable
+internal fun PalettePreview(s: Settings) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = MaterialTheme.shapes.medium
+    Column(
+        Modifier.fillMaxWidth().background(scheme.background, shape)
+            .border(1.dp, scheme.outlineVariant, shape).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        for (mine in listOf(false, true)) {
+            val color = s.messageColor(mine)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.size(30.dp).background(if (mine) scheme.secondary else scheme.softAccent, CircleShape))
+                Column(Modifier.weight(1f)) {
+                    Text(t(if (mine) "Messages" else "Replies"),
+                        fontSize = s.metric("author").sp, fontWeight = FontWeight.Bold,
+                        color = if (mine) scheme.onSoftAccent else scheme.onBackground)
+                    Box(Modifier.fillMaxWidth(if (mine) .67f else .91f).padding(top = 6.dp)
+                        .height(8.dp).background(color ?: scheme.onBackground.copy(alpha = .23f), CircleShape))
+                }
             }
         }
     }
@@ -116,9 +142,9 @@ fun ThemeColors(s: Settings) {
     val theme = MaterialTheme.colorScheme
     for ((key, label, value) in
         listOf(
-            Triple("accent", "Accent", theme.primary),
-            Triple("outgoing", "Messages", theme.primaryContainer),
-            Triple("incoming", "Replies", theme.secondaryContainer),
+            Triple("accent", "Accent", theme.secondary),
+            Triple("outgoing", "Messages", s.messageColor(true) ?: theme.background),
+            Triple("incoming", "Replies", s.messageColor(false) ?: theme.background),
             Triple("attachment", "Attachments", theme.tertiaryContainer),
         )) {
         var open by remember { mutableStateOf(false) }

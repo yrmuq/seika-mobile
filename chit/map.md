@@ -1,9 +1,11 @@
 # Module Map
 
+- `app/src/main/res/mipmap-anydpi/ic_launcher.xml` combines the circular flower in `drawable-nodpi/seika.png` with a gradient behind the full adaptive icon. The manifest uses it for both launcher icon shapes.
+
 - `app/src/main/java/io/github/yrmuq/seika/Main.kt` handles startup, navigation, permission requests, lifecycle and PiP.
 - `LocalNetwork.kt` handles Android 17 local network consent. `Network.kt` observes route changes and classifies connection errors. `Hub.kt` restores active sockets, queued sends and pending read receipts.
 - `Conversation.kt` saves scroll positions and requests earlier pages. `Wave.kt` separates vertical scrolling from seeking.
-- `Theme.kt` and `Colors.kt` combine the bundled Manrope family, shape presets, system colors and custom overrides. `ConversationStyle.kt` draws the cached wave background and checks foreground contrast.
+- `Theme.kt` and `Colors.kt` combine the bundled Manrope family, light and graphite dark palettes, fixed Rose themes, system colors and manual overrides. `ConversationStyle.kt` resolves feed authors and local day boundaries and checks foreground contrast.
 - `Home.kt`, `Conversation.kt`, `Preferences.kt`, `Emoji.kt` and `CallPage.kt` contain the Compose screens (`Emoji.kt` implements the `jemoji`-backed categorized RU/EN emoji picker with feline filtering). `ChatActions.kt` implements the `tabs_height` pill search bar, reusable sliding `SegmentedPill`, pulsing bot fields, `ShareCard` message cards, multi-select action bar, mute clock, and chat action sync. `Stretch.kt` handles vertical edge pulls, top-pull search toggling, velocity-scaled fling bounce, and smooth scroll-to-bottom across scrollable lists.
 - `Security.kt` implements PIN and biometric setup, unlock and delay selection. `Colors.kt` handles custom colors and Material You.
 - `History.kt` formats local dates for calls and last-seen status and renders call cards, `Profiles.kt` manages avatars, groups and bots, and `Links.kt` and `LinkMedia.kt` render Markdown + `[spoiler]` messages (with raw HTML escaped) and load external images.

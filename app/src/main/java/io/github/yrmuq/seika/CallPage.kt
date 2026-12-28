@@ -20,7 +20,6 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -38,11 +37,9 @@ import java.time.*
 import kotlinx.coroutines.*
 import livekit.org.webrtc.RendererCommon.ScalingType
 
-val Green = Color(0xff108462)
 val Red = Color(0xffcf3e50)
 
-internal val ColorScheme.callGreen: Color
-    get() = if (surface.luminance() > .5f) Green else Color(0xff48d6a1)
+internal val ColorScheme.callGreen get() = tertiary
 
 internal val ColorScheme.callRed: Color
     get() = error
