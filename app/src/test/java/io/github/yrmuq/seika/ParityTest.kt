@@ -118,6 +118,43 @@ class ParityTest {
     }
 
     @Test
+    fun mutedChatsStayLastInEveryCategoryUntilUnmuted() {
+        for (category in listOf("People", "Groups", "Bots")) {
+            fun entry(day: Int, mute: Long = 0, unread: Boolean = false) =
+                json(
+                    "id" to day.toString(),
+                    "kind" to if (category == "Groups") "group" else "direct",
+                    "is_bot_dm" to (category == "Bots"),
+                    "manual_unread" to unread,
+                    "muted_until" to mute,
+                    "last_message_at" to "2026-02-0${day}T08:30:00Z",
+                )
+            val chats = listOf(entry(2), entry(3, 700, true), entry(4, -1), entry(1, unread = true))
+            for (tab in listOf("All", category)) {
+                fun order(now: Long) = chatSections(chats, tab, now).getValue(category).map { it.id }
+                assertEquals(listOf("1", "2", "4", "3"), order(699))
+                assertEquals(listOf("3", "1", "2", "4"), order(700))
+            }
+        }
+    }
+
+    @Test
+    fun previewCheckmarksOnlyCountRecipientsAtSendTime() {
+        val sent = "2026-01-03T08:30:00Z"
+        val recipient = json("user_id" to "peer")
+        val members = org.json.JSONArray().put(json("user_id" to "me")).put(recipient)
+            .put(json("user_id" to "later", "joined_at" to "2026-01-03T09:00:00Z"))
+        val chat = json("last_message_at" to sent, "members" to members)
+        assertNull(previewReceipt(chat, "me"))
+        chat.put("last_message_is_mine", true)
+        assertEquals(false, previewReceipt(chat, "me"))
+        recipient.put("last_read_at", sent)
+        assertEquals(true, previewReceipt(chat, "me"))
+        assertNull(previewReceipt(chat.put("is_bot_dm", true), "me"))
+        assertNull(previewReceipt(chat.put("is_bot_dm", false).put("last_call_history", json()), "me"))
+    }
+
+    @Test
     fun durations() {
         val ts = Instant.parse("2026-03-08T10:00:00Z")
         val call =

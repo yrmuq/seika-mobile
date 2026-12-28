@@ -35,9 +35,13 @@ import androidx.compose.ui.window.Dialog
 
 fun Color.ink() = if (luminance() > .179f) Color.Black else Color.White
 
-internal fun Settings.messageColor(mine: Boolean): Color? {
-    if (appearance.fixed || flag("material")) return null
-    return this[if (mine) "outgoing" else "incoming"].toIntOrNull()?.let { Color(it) }
+internal fun Settings.bubbleColor(mine: Boolean, scheme: ColorScheme): Color {
+    if (appearance.fixed) return scheme.defaultBubble(mine)
+    if (flag("material")) return if (mine) scheme.primary else scheme.surfaceContainerHigh
+    val manual = this[if (mine) "outgoing" else "incoming"].toIntOrNull()
+    if (manual != null) return Color(manual)
+    if (mine && this["accent"].toIntOrNull() != null) return scheme.secondary
+    return scheme.defaultBubble(mine)
 }
 
 internal fun customTheme(s: Settings, base: ColorScheme): ColorScheme {
@@ -62,9 +66,7 @@ internal fun customTheme(s: Settings, base: ColorScheme): ColorScheme {
 internal fun AppearanceSettings(s: Settings) {
     val scheme = MaterialTheme.colorScheme
     val scale = LocalDensity.current.fontScale
-    PalettePreview(s)
     Column(Modifier.fillMaxWidth()) {
-        HorizontalDivider(color = scheme.outlineVariant)
         Text(t("Theme"), Modifier.padding(vertical = 8.dp), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         ThemePicker(s)
         Spacer(Modifier.height(8.dp))
@@ -175,9 +177,9 @@ private fun ThemePicker(s: Settings) {
                                 Icon(LineIcons.Monitor, null, Modifier.align(Alignment.Center), tint = scheme.primary)
                             } else {
                                 Box(Modifier.fillMaxWidth(.56f).height(14.dp)
-                                    .background(if (choice.fixed) sample.surface else sample.background, CircleShape))
+                                    .background(sample.defaultBubble(false), CircleShape))
                                 Box(Modifier.align(Alignment.BottomEnd).fillMaxWidth(.72f).height(14.dp)
-                                    .background(sample.secondary, CircleShape))
+                                    .background(sample.defaultBubble(true), CircleShape))
                             }
                             if (chosen) Icon(LineIcons.Check, null,
                                 Modifier.align(Alignment.TopEnd).size(20.dp)
@@ -231,62 +233,12 @@ internal fun Modifier.landscape(scheme: ColorScheme) = drawWithCache {
 }
 
 @Composable
-private fun PalettePreview(s: Settings) {
-    val scheme = MaterialTheme.colorScheme
-    val shape = MaterialTheme.shapes.medium
-    Column(
-        Modifier.fillMaxWidth().heightIn(min = 166.dp).clip(shape)
-            .background(Brush.verticalGradient(listOf(scheme.softAccent, scheme.surface)))
-            .border(1.dp, scheme.outlineVariant, shape).landscape(scheme).padding(21.dp, 15.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-    ) {
-        for (mine in listOf(false, true)) {
-            val color = s.messageColor(mine) ?: if (mine) scheme.secondary else scheme.background
-            val ink = s.messageColor(mine)?.ink() ?: if (mine) scheme.onSecondary else scheme.onBackground
-            Column(
-                Modifier.align(if (mine) Alignment.End else Alignment.Start)
-                    .background(color, RoundedCornerShape(
-                        topStart = 12.dp, topEnd = 12.dp,
-                        bottomStart = if (mine) 12.dp else 5.dp, bottomEnd = if (mine) 5.dp else 12.dp,
-                    )).padding(10.dp, 9.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                if (!mine)
-                    Row(
-                        Modifier.widthIn(min = 150.dp).background(scheme.tertiaryContainer, MaterialTheme.shapes.small)
-                            .border(1.dp, scheme.outlineVariant, MaterialTheme.shapes.small).padding(8.dp, 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(LineIcons.File, null, Modifier.size(19.dp), tint = scheme.onTertiaryContainer)
-                        Column {
-                            Text(t("Route.pdf"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                                color = scheme.onTertiaryContainer)
-                            Text(t("1.2 MB"), fontSize = 11.sp, color = scheme.onTertiaryContainer)
-                        }
-                    }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp),
-                ) {
-                    Text(t(if (mine) "Great, I’ll grab my backpack!" else "Here is our route"),
-                        Modifier.weight(1f, fill = false), color = ink, fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium, lineHeight = 19.sp)
-                    Text(if (mine) "16:33" else "16:32", color = ink.copy(alpha = .8f), fontSize = 11.sp)
-                    if (mine) Icon(LineIcons.CheckCheck, null, Modifier.size(15.dp), tint = ink.copy(alpha = .8f))
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun ThemeColors(s: Settings) {
     val theme = MaterialTheme.colorScheme
     val fields = listOf(
         Triple("accent", "Accent", theme.primary),
-        Triple("outgoing", "Messages", s.messageColor(true) ?: theme.secondary),
-        Triple("incoming", "Replies", s.messageColor(false) ?: theme.background),
+        Triple("outgoing", "Messages", s.bubbleColor(true, theme)),
+        Triple("incoming", "Replies", s.bubbleColor(false, theme)),
         Triple("attachment", "Attachments", theme.tertiaryContainer),
     )
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 12.dp)) {

@@ -5,6 +5,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
@@ -158,12 +159,15 @@ internal fun Appearance.palette(systemDark: Boolean): ColorScheme = when (resolv
 }
 
 internal val ColorScheme.softAccent get() = secondaryContainer
+internal fun ColorScheme.defaultBubble(mine: Boolean) = when (background) {
+    light.background -> if (mine) secondary else Color(0xffe7effb)
+    graphite.background -> if (mine) Color(0xff295ecb) else surfaceContainer
+    else -> if (mine) secondary else surfaceContainerLow
+}
+
 internal val ColorScheme.callButton
-    get() = when (tertiary) {
-        light.tertiary -> Color(0xff0a9d60)
-        graphite.tertiary -> Color(0xff16b879)
-        else -> tertiary
-    }
+    get() = if (background.luminance() < .25f)
+        Color(0xff0a9d60) else Color(0xff008854)
 internal val ColorScheme.onSoftAccent get() = onSecondaryContainer
 
 @OptIn(ExperimentalTextApi::class)

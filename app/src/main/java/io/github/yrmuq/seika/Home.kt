@@ -4,6 +4,11 @@ import android.Manifest.permission.*
 import androidx.activity.compose.*
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.animation.*
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -160,9 +165,21 @@ internal fun PresenceAvatar(
 
 @Composable
 fun Home(h: Hub, a: Account, m: MobileModel) {
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface) {
-        CalendarDay { Column { ChatList(h, a, m) } }
+    var editAccount by remember(a.key) { mutableStateOf(false) }
+    if (editAccount) {
+        Preferences(h, a, "General") { editAccount = false }
+        return
+    }
+    val switcher = remember(a.key) { MutableTransitionState(false) }
+    val modal = switcher.currentState || switcher.targetState || !switcher.isIdle
+    Surface(
+        Modifier.fillMaxSize().then(if (modal) Modifier.blur(4.dp) else Modifier),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        CalendarDay {
+            Column { ChatList(h, a, m, switcher) { editAccount = true } }
+        }
     }
 }
 
@@ -191,17 +208,40 @@ private fun SearchPullIndicator(open: Boolean, progress: Float) {
 }
 
 @Composable
-private fun ChatList(h: Hub, a: Account, m: MobileModel) {
+private fun AccountDialog(state: MutableTransitionState<Boolean>, items: @Composable ColumnScope.() -> Unit) {
+    if (!state.currentState && !state.targetState && state.isIdle) return
+    val scheme = MaterialTheme.colorScheme
+    val close = { state.targetState = false }
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        AnimatedVisibility(
+            visibleState = state,
+            enter = fadeIn(tween(190)) + scaleIn(spring(dampingRatio = .66f, stiffness = 420f), initialScale = .89f),
+            exit = fadeOut(tween(190)) + scaleOut(tween(210), targetScale = .91f),
+        ) {
+            val shape = RoundedCornerShape(22.dp)
+            Surface(
+                Modifier.padding(18.dp).widthIn(max = 436.dp).fillMaxWidth(),
+                shape = shape, color = scheme.surface, shadowElevation = 12.dp,
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+            ) {
+                Column(Modifier.padding(10.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(t("My account"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                        IconButton(close) { Icon(LineIcons.X, t("Close"), Modifier.size(21.dp)) }
+                    }
+                    Column(Modifier.fillMaxWidth().weight(1f, fill = false).elasticScroll(), content = items)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatList(h: Hub, a: Account, m: MobileModel, switcher: MutableTransitionState<Boolean>, edit: () -> Unit) {
     val s = h.config
     val scheme = MaterialTheme.colorScheme
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    var switcher by remember(a.key) { mutableStateOf(false) }
-    var editAccount by remember(a.key) { mutableStateOf(false) }
     var signOut by remember(a.key) { mutableStateOf(false) }
-    if (editAccount) {
-        Preferences(h, a, "General") { editAccount = false }
-        return
-    }
     if (signOut)
         Confirm(t("Sign out"), { signOut = false }) {
             signOut = false
@@ -257,7 +297,7 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel) {
                 Row(
                     Modifier.heightIn(min = 48.dp)
                         .clip(MaterialTheme.shapes.medium)
-                        .clickable(onClickLabel = t("Accounts")) { switcher = true }
+                        .clickable(onClickLabel = t("Accounts")) { switcher.targetState = true }
                         .semantics {
                             customActions = listOf(CustomAccessibilityAction(t("Search chats")) {
                                 search = true
@@ -280,7 +320,7 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel) {
                     if (LocalConfiguration.current.screenWidthDp > 331)
                         Icon(LineIcons.ChevronDown, null, Modifier.size(15.dp), tint = scheme.onSurfaceVariant)
                 }
-                DropdownMenu(switcher, { switcher = false }) {
+                AccountDialog(switcher) {
                     DropdownMenuItem(
                         leadingIcon = { Avatar(a, a.user, owner, 52) },
                         text = {
@@ -291,12 +331,12 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel) {
                         },
                         trailingIcon = { Icon(LineIcons.Pencil, t("Edit"), tint = scheme.onSoftAccent) },
                         onClick = {
-                            switcher = false
-                            editAccount = true
+                            switcher.targetState = false
+                            edit()
                         },
                     )
                     HorizontalDivider(color = scheme.outlineVariant)
-                    h.accounts.forEach { account ->
+                    if (h.accounts.size > 1) h.accounts.forEach { account ->
                         DropdownMenuItem(
                             leadingIcon = { Avatar(account, account.user, account.user.str("display_name"), 34) },
                             trailingIcon = {
@@ -313,7 +353,7 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel) {
                                 }
                             },
                             onClick = {
-                                switcher = false
+                                switcher.targetState = false
                                 h.choose(account)
                             },
                         )
@@ -322,7 +362,7 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel) {
                         leadingIcon = { Icon(LineIcons.UserPlus, null) },
                         text = { Text(t("Add account")) },
                         onClick = {
-                            switcher = false
+                            switcher.targetState = false
                             m.adding = true
                         },
                     )
@@ -330,7 +370,7 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel) {
                         leadingIcon = { Icon(LineIcons.Settings, null) },
                         text = { Text(t("Settings")) },
                         onClick = {
-                            switcher = false
+                            switcher.targetState = false
                             m.settings = true
                         },
                     )
@@ -338,14 +378,18 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel) {
                         leadingIcon = { Icon(LineIcons.LogOut, null, tint = scheme.error) },
                         text = { Text(t("Sign out"), color = scheme.error) },
                         onClick = {
-                            switcher = false
+                            switcher.targetState = false
                             signOut = true
                         },
                     )
                 }
             }
-            Tool(LineIcons.SquarePen, "Create", scheme.onSoftAccent) { m.find = true }
-            Tool(LineIcons.Settings, "Settings", scheme.onSurfaceVariant) { m.settings = true }
+            IconButton(
+                { m.find = true },
+                colors = IconButtonDefaults.iconButtonColors(containerColor = scheme.softAccent, contentColor = scheme.onSoftAccent),
+            ) {
+                Icon(LineIcons.SquarePen, t("Create"), Modifier.size(21.dp))
+            }
         }
     }
     AnimatedVisibility(
@@ -410,13 +454,13 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel) {
         ) { page ->
             val cat = categories.getOrNull(page) ?: return@HorizontalPager
             val sections =
-                remember(h.chats, cat, q) {
+                remember(h.chats, cat, q, now) {
                     chatSections(
                         h.chats.filter {
                             it.title(a.uid).contains(q, true) ||
                                 it.str("last_message_preview").contains(q, true)
                         },
-                        cat,
+                        cat, now,
                     )
                 }
             CompositionLocalProvider(LocalViewConfiguration provides platform) {
@@ -515,7 +559,7 @@ fun chatTabs(chats: List<Obj>): List<String> {
 private fun Obj.lastMessageInstant(): Instant =
     runCatching { Instant.parse(str("last_message_at")) }.getOrDefault(Instant.EPOCH)
 
-fun chatSections(chats: List<Obj>, cat: String): Map<String, List<Obj>> {
+fun chatSections(chats: List<Obj>, cat: String, now: Long = Instant.now().epochSecond): Map<String, List<Obj>> {
     val grouped =
         chats
             .filter { cat == "All" || category(it) == cat }
@@ -525,7 +569,8 @@ fun chatSections(chats: List<Obj>, cat: String): Map<String, List<Obj>> {
             grouped[label]?.let { list ->
                 label to
                     list.sortedWith(
-                        compareByDescending<Obj> { it.unreadBadge() > 0 }
+                        compareBy<Obj> { it.muted(now) }
+                            .thenByDescending { !it.muted(now) && it.unreadBadge() > 0 }
                             .thenByDescending { it.lastMessageInstant() }
                     )
             }
@@ -650,14 +695,28 @@ private fun ChatRow(
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 if (timestamp.isNotEmpty()) {
-                    Text(
-                        timestamp,
-                        color = if (selected) scheme.onSoftAccent else scheme.onSurfaceVariant,
-                        fontSize = s.metric("time").sp,
-                        lineHeight = (s.metric("time") * 1.35f).sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        val receipt = remember(chat, a.uid) { previewReceipt(chat, a.uid) }
+                        if (receipt != null) {
+                            Icon(
+                                if (receipt) LineIcons.CheckCheck else LineIcons.Check,
+                                t(if (receipt) "Read" else "Sent"),
+                                Modifier.size(15.dp),
+                                tint = if (receipt) scheme.onSoftAccent else scheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            timestamp,
+                            color = if (selected) scheme.onSoftAccent else scheme.onSurfaceVariant,
+                            fontSize = s.metric("time").sp,
+                            lineHeight = (s.metric("time") * 1.35f).sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
                 }
                 if (indicators)
                     Row(

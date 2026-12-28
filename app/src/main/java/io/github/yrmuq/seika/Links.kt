@@ -482,8 +482,11 @@ fun Formatted(
                         LocalTextStyle.current.copy(
                             platformStyle = PlatformTextStyle(includeFontPadding = false)
                         )
+                    val density = androidx.compose.ui.platform.LocalDensity.current
+                    val textWidth = with(density) { code.toDp() * (.64f * shown.length.coerceAtMost(64)) }
+                    val controls = if (part.hidden) 84.dp else 52.dp
                     Surface(
-                        Modifier.fillMaxWidth(),
+                        Modifier.width((textWidth + controls).coerceIn(112.dp, 296.dp)),
                         shape = RoundedCornerShape(13.dp),
                         color = attachBg,
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,

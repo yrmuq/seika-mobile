@@ -50,3 +50,21 @@ internal class MessageAuthors(val chat: Obj?) {
             }
         }
 }
+
+// Null means the preview has no outgoing receipt, including older servers with no sender flag.
+internal fun previewReceipt(chat: Obj, uid: String): Boolean? {
+    if (!chat.optBoolean("last_message_is_mine") || chat.optBoolean("is_bot_dm") ||
+        chat.optJSONObject("last_call_history") != null) return null
+    val time = runCatching { Instant.parse(chat.str("last_message_at")) }.getOrNull() ?: return null
+    val peers = chat.readRecipients(uid, time)
+    return peers.isNotEmpty() && peers.all { it.readThrough(time) }
+}
+
+internal fun Obj.readRecipients(uid: String, time: Instant) =
+    items("members").filter { peer ->
+        peer.str("user_id") != uid &&
+            runCatching { !Instant.parse(peer.str("joined_at")).isAfter(time) }.getOrDefault(true)
+    }
+
+internal fun Obj.readThrough(time: Instant) =
+    runCatching { !Instant.parse(str("last_read_at")).isBefore(time) }.getOrDefault(false)

@@ -148,5 +148,24 @@ if sys.argv[2] == "chat":
     assert any(node.get("class") == "android.widget.EditText" and
                "Давай в восемь у метро?" in node.get("text", "") for node in nodes)
 VERIFY
+        if [[ $screen == list && $theme == light ]]; then
+            python3 - "$RUNNER_TEMP/$name.xml" <<'ACCOUNT' | xargs adb shell input tap
+import re, sys, xml.etree.ElementTree as ET
+name = next(n for n in ET.parse(sys.argv[1]).iter("node") if "Алексей Волков" in n.get("text", ""))
+x1, y1, x2, y2 = map(int, re.findall(r"\d+", name.get("bounds")))
+print((x1+x2)//2, (y1+y2)//2)
+ACCOUNT
+            sleep 1
+            adb shell uiautomator dump /sdcard/account.xml
+            adb exec-out cat /sdcard/account.xml > "$RUNNER_TEMP/account.xml"
+            grep -q 'Мой аккаунт' "$RUNNER_TEMP/account.xml"
+            grep -q 'Настройки' "$RUNNER_TEMP/account.xml"
+            adb exec-out screencap -p > login-reference-account-light.png
+            adb shell input keyevent BACK
+            sleep 1
+            adb shell uiautomator dump /sdcard/list.xml
+            adb exec-out cat /sdcard/list.xml > "$RUNNER_TEMP/list.xml"
+            grep -q 'Студия 12' "$RUNNER_TEMP/list.xml"
+        fi
     done
 done

@@ -152,17 +152,20 @@ fun Preferences(h: Hub, a: Account, initialTab: String = "", close: () -> Unit) 
     }
     BackHandler { back() }
     SlidingPages(tab) { section ->
+        val background = if (section.isEmpty()) scheme.surfaceContainerLow else scheme.surface
         Column(
-            Modifier.fillMaxSize().background(scheme.surface),
+            Modifier.fillMaxSize().background(background),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             PageHeader(t(section.ifBlank { "Settings" }), ::back)
             val page = Modifier.widthIn(max = s.metric("settings_width").dp).fillMaxWidth().elasticScroll()
             if (section.isEmpty()) {
-                Column(page.padding(horizontal = 14.dp, vertical = 14.dp)) {
+                val shape = RoundedCornerShape(18.dp)
+                val card = Modifier.fillMaxWidth().clip(shape).background(scheme.surface)
+                    .border(1.dp, scheme.outlineVariant, shape)
+                Column(page.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
-                        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
-                            .clickable { tab = "General" }.padding(12.dp, 16.dp),
+                        card.clickable { tab = "General" }.padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
@@ -183,24 +186,27 @@ fun Preferences(h: Hub, a: Account, initialTab: String = "", close: () -> Unit) 
                         }
                         Icon(LineIcons.Pencil, t("Edit"), Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
                     }
-                    HorizontalDivider(color = scheme.outlineVariant)
-                    Spacer(Modifier.height(7.dp))
-                    for ((title, icon) in sections) {
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                                .clickable { tab = title }.padding(horizontal = 11.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(
-                                icon,
-                                null,
-                                Modifier.size(21.dp),
-                                tint = scheme.onSurfaceVariant,
-                            )
-                            Text(t(title), fontSize = s.metric("menu").sp, fontWeight = FontWeight.Medium)
+                    val groups = sections.entries.groupBy { (title, _) ->
+                        when (title) {
+                            "General", "Appearance", "Sound", "Camera" -> 0
+                            "Notifications", "Security", "Storage" -> 1
+                            else -> 2
                         }
-                        HorizontalDivider(color = scheme.outlineVariant)
+                    }
+                    for (group in groups.values) {
+                        Column(card.padding(vertical = 4.dp)) {
+                            for ((title, icon) in group) {
+                                Row(
+                                    Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                                        .clickable { tab = title }.padding(horizontal = 16.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    Icon(icon, null, Modifier.size(21.dp), tint = scheme.onSoftAccent)
+                                    Text(t(title), fontSize = s.metric("menu").sp, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                        }
                     }
                 }
             } else

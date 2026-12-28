@@ -18,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.lerp
@@ -317,10 +318,11 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         )
                     }
                 },
-                modifier = Modifier.size(44.dp),
+                modifier = Modifier.size(44.dp).shadow(5.dp, CircleShape,
+                    ambientColor = scheme.callButton, spotColor = scheme.callButton),
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = scheme.callButton,
-                    contentColor = if (scheme.callButton == scheme.tertiary) scheme.onTertiary else Color.White,
+                    contentColor = Color.White,
                 ),
             ) {
                 Icon(LineIcons.Phone, t("Call"), Modifier.size(21.dp))
@@ -415,7 +417,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                 overscrollEffect = null,
                 reverseLayout = true,
                 contentPadding = PaddingValues(horizontal = s.metric("card_padding").dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(17.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 itemsIndexed(filtered, key = { _, msg -> msg.id }) { index, msg ->
                     val created = msg.str("created_at")
@@ -504,18 +506,17 @@ fun Conversation(h: Hub, a: Account, id: String) {
             if (cancel) Confirm(t("Cancel sending"), { cancel = false }) { h.discard(a, row) }
         }
         var focused by remember(d) { mutableStateOf(false) }
-        val fieldColor =
-            if (scheme.surfaceContainer == Color(0xffedf2f8)) scheme.surface else scheme.surfaceContainer
+        val fieldColor = scheme.surfaceContainer
         val border = if (focused) scheme.onSoftAccent
             else lerp(scheme.outlineVariant, scheme.onSurfaceVariant, .32f)
         if (d.loaded)
             Column(
                 Modifier.widthIn(max = 1000.dp).fillMaxWidth()
                     .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(22.dp))
                     .background(fieldColor)
-                    .border(1.dp, border, RoundedCornerShape(16.dp))
-                    .padding(7.dp),
+                    .border(1.dp, border, RoundedCornerShape(22.dp))
+                    .padding(6.dp),
             ) {
             if (d.reply.isNotEmpty() || d.edit.isNotEmpty())
                 Row(
@@ -647,7 +648,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                 Box {
                     Tool(LineIcons.Paperclip, "Attach", scheme.onSurfaceVariant) {
                         if (shareGroups.isEmpty() && shareBots.isEmpty()) pick.launch(arrayOf("*/*"))
-                        else plusMenu = true
+                        else plusMenu = !plusMenu
                     }
                     DropdownMenu(plusMenu, { plusMenu = false }) {
                         if (shareGroups.isNotEmpty())
@@ -661,7 +662,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                             )
                         if (shareBots.isNotEmpty())
                             DropdownMenuItem(
-                                leadingIcon = { Icon(LineIcons.Bot, null) },
+                                leadingIcon = { Icon(LineIcons.Bot, null, Modifier.size(22.dp)) },
                                 text = { Text(t("Bot")) },
                                 onClick = {
                                     plusMenu = false
@@ -669,7 +670,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                                 },
                             )
                         DropdownMenuItem(
-                            leadingIcon = { Icon(LineIcons.Paperclip, null) },
+                            leadingIcon = { Icon(LineIcons.File, null, Modifier.size(22.dp)) },
                             text = { Text(t("File")) },
                             onClick = {
                                 plusMenu = false
@@ -867,6 +868,7 @@ private fun MessageStamp(
     time: Instant,
     mine: Boolean,
     color: Color,
+    background: Color,
 ) {
     val font = s.metric("time").sp
     Row(
@@ -882,12 +884,9 @@ private fun MessageStamp(
             lineHeight = 1.3.em,
             fontWeight = FontWeight.Medium,
         )
-        if (mine) {
-            val others = chat?.items("members").orEmpty().filter { it.str("user_id") != a.uid }
-            val readers = others.filter { u ->
-                runCatching { !Instant.parse(u.str("last_read_at")).isBefore(time) }
-                    .getOrDefault(false)
-            }
+        if (mine && chat?.optBoolean("is_bot_dm") != true) {
+            val others = chat?.readRecipients(a.uid, time).orEmpty()
+            val readers = others.filter { it.readThrough(time) }
             var show by remember { mutableStateOf(false) }
             Box {
                 val read = readers.isNotEmpty() &&
@@ -897,7 +896,7 @@ private fun MessageStamp(
                     if (readers.isEmpty()) null else readers.joinToString { it.str("display_name") },
                     Modifier.size((s.metric("time") + 3).dp)
                         .clickable(enabled = readers.isNotEmpty()) { show = !show },
-                    tint = if (readers.isEmpty()) color else MaterialTheme.colorScheme.onSoftAccent,
+                    tint = if (readers.isEmpty()) color else MaterialTheme.colorScheme.onSoftAccent.readableOn(background, color),
                 )
                 DropdownMenu(show, { show = false }) {
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
@@ -956,16 +955,46 @@ internal fun Bubble(
     val scheme = MaterialTheme.colorScheme
     val sender = if (mine) a.user else authors.sender(m)
     val author = if (mine) t("You") else authors.name(m, sender)
-    val paint = s.messageColor(mine)
-    val background = paint ?: scheme.background
-    val foreground = paint?.ink() ?: scheme.onBackground
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        PresenceAvatar(a, sender, author, s.metric("message_avatar"), scheme.background,
+    val background = s.bubbleColor(mine, scheme)
+    val foreground = scheme.onBackground.readableOn(background, background.ink())
+    val stampColor = foreground.copy(alpha = .76f).readableOn(background, foreground)
+    val title = m.str("title").trim()
+    val imageFile = m.str("image_file")
+    val imageUrl = m.str("image_url")
+    val attachments = m.items("attachments")
+    val shares = m.items("shares")
+    val titleOnly = title.isNotEmpty() && text.isBlank() && imageFile.isBlank() &&
+        (imageUrl.isBlank() || !web(imageUrl)) && attachments.isEmpty() && shares.isEmpty() && m.optJSONObject("quote") == null
+    val shape = RoundedCornerShape(
+        topStart = 20.dp, topEnd = 20.dp,
+        bottomStart = if (hasButtons) 4.dp else if (mine) 20.dp else 6.dp,
+        bottomEnd = if (hasButtons) 4.dp else if (mine) 6.dp else 20.dp,
+    )
+    val side = s.metric("message_avatar")
+    val showFace = group && LocalConfiguration.current.screenWidthDp >= 286 + side
+    val align = if (mine) Alignment.End else Alignment.Start
+    val face: @Composable () -> Unit = {
+        PresenceAvatar(a, sender, author, side, scheme.background,
             showPresence = !mine && m.str("sender_bot_id").isBlank())
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Box(Modifier.fillMaxWidth()) {
+    }
+    val stamp: @Composable () -> Unit = {
+        MessageStamp(s, a, m, chat, time, mine, stampColor, background)
+    }
+    val inset = if (showFace) 8.dp else 26.dp
+    Row(
+        Modifier.fillMaxWidth().padding(start = if (mine) inset else 0.dp, end = if (mine) 0.dp else inset),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, align),
+    ) {
+        if (showFace && !mine) face()
+        Column(
+            Modifier.weight(1f, fill = false).widthIn(max = 620.dp),
+            horizontalAlignment = align,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Box {
                 Column(
-                    Modifier.fillMaxWidth()
+                    Modifier.then(if (hasButtons) Modifier.fillMaxWidth() else Modifier)
+                        .clip(shape).background(background)
                         .pointerInput(m.id) {
                             detectTapGestures(
                                 onLongPress = { pos ->
@@ -974,30 +1003,30 @@ internal fun Bubble(
                                     menu = true
                                 }
                             )
-                        },
+                        }
+                        .padding(horizontal = 13.dp, vertical = 9.dp),
                 ) {
-                    FlowRow(
-                        Modifier.fillMaxWidth().padding(bottom = s.metric("message_footer_gap").dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            author,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = (s.metric("author") - .5f).sp,
-                            lineHeight = 1.32.em,
-                            color = if (mine) scheme.onSoftAccent else scheme.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        MessageStamp(s, a, m, chat, time, mine,
-                            scheme.onSurfaceVariant.readableOn(scheme.background, scheme.onBackground))
+                    if (group && !mine) {
+                        Row(
+                            Modifier.padding(bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                author, Modifier.weight(1f, fill = false),
+                                fontWeight = FontWeight.SemiBold, fontSize = s.metric("author").sp,
+                                color = scheme.onSoftAccent.readableOn(background, foreground),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            if (m.str("sender_bot_id").isNotBlank())
+                                Text(t("Bot"), Modifier.background(scheme.softAccent, RoundedCornerShape(5.dp))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    color = scheme.onSoftAccent, fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold, lineHeight = 1.25.em)
+                        }
                     }
                     CompositionLocalProvider(LocalContentColor provides foreground) {
-                        Column(
-                            if (paint == null) Modifier.fillMaxWidth()
-                            else Modifier.fillMaxWidth().background(paint, MaterialTheme.shapes.small).padding(8.dp)
-                        ) {
+                        Column {
                             m.optJSONObject("quote")?.let {
                                 Surface(
                                     Modifier.fillMaxWidth().padding(bottom = 6.dp),
@@ -1035,18 +1064,23 @@ internal fun Bubble(
                                     }
                                 }
                             }
-                            m.str("title").takeIf { it.isNotBlank() }?.let { title ->
-                                Text(
-                                    title,
-                                    Modifier.padding(bottom = 6.dp),
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = s.metric("message").sp,
-                                )
+                            if (titleOnly) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                ) {
+                                    Text(
+                                        title.replace('\n', ' ').replace('\r', ' '),
+                                        Modifier.weight(1f, fill = false), maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold,
+                                        fontSize = s.metric("message").sp,
+                                    )
+                                    stamp()
+                                }
+                            } else if (title.isNotEmpty()) {
+                                Text(title, Modifier.padding(bottom = 6.dp),
+                                    fontWeight = FontWeight.SemiBold, fontSize = s.metric("message").sp)
                             }
-                            val imageFile = m.str("image_file")
-                            val imageUrl = m.str("image_url")
-                            val attachments = m.items("attachments")
-                            val shares = m.items("shares")
                             val hasAboveImage =
                                 m.optJSONObject("quote") != null ||
                                     m.str("title").isNotBlank()
@@ -1090,6 +1124,11 @@ internal fun Bubble(
                             }
                             for (f in attachments) Media(h, a, f, false)
                             for (card in shares) ShareCard(h, a, m.id, card)
+                        }
+                    }
+                    if (!titleOnly) {
+                        Box(Modifier.align(Alignment.End).padding(top = s.metric("message_footer_gap").dp)) {
+                            stamp()
                         }
                     }
                 }
@@ -1229,6 +1268,7 @@ internal fun Bubble(
                 }
             }
         }
+        if (showFace && mine) face()
     }
     if (confirm)
         Confirm(t("Delete for everyone"), { confirm = false }) {
