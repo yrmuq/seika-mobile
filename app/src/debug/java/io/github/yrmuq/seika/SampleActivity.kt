@@ -2,6 +2,7 @@ package io.github.yrmuq.seika
 
 import android.os.Bundle
 import androidx.activity.compose.*
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
@@ -21,6 +22,7 @@ import org.json.JSONArray
 class SampleActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         val screen = intent.getStringExtra("screen").orEmpty()
         val reference = screen.startsWith("reference-")
         val h = Hub(application)
@@ -88,9 +90,11 @@ class SampleActivity : FragmentActivity() {
                 LaunchedEffect(Unit) { language(application, "ru") }
             }
             SeikaTheme(h.config) {
+                val background = MaterialTheme.colorScheme.background
+                SystemBars(background)
                 Surface(
-                    Modifier.fillMaxSize().safeDrawingPadding(),
-                    color = MaterialTheme.colorScheme.background,
+                    Modifier.fillMaxSize().background(background).safeDrawingPadding(),
+                    color = background,
                 ) {
                     when (screen) {
                         "reference-login" -> Login(h, m)

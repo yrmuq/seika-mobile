@@ -18,8 +18,8 @@ private const val recording = "f19c45ca-4808-47b6-b405-6d51ee73011e"
 
 /** Optional reference images are supplied to the debug app locally, never bundled. */
 private fun landscapeFile(target: File) {
-    val bitmap = Bitmap.createBitmap(800, 450, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
+    val bitmap = Bitmap.createBitmap(800, 580, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap).apply { scale(1f, 580f / 450f) }
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
     p.shader = LinearGradient(
         0f, 0f, 0f, 450f, intArrayOf(0xff70bcf3.toInt(), 0xffc7e9ef.toInt(),

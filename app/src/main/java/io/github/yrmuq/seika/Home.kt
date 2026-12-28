@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.layout.ContentScale
@@ -131,6 +132,29 @@ fun Avatar(a: Account, item: Obj?, title: String, size: Int) {
                 maxLines = 1,
                 color = MaterialTheme.colorScheme.onSoftAccent,
             )
+    }
+}
+
+@Composable
+internal fun PresenceAvatar(
+    a: Account,
+    person: Obj?,
+    title: String,
+    size: Int,
+    surface: Color,
+    showPresence: Boolean = true,
+) {
+    Box {
+        Avatar(a, person, title, size)
+        if (showPresence && person?.optBoolean("online") == true) {
+            val diameter = (size / 4 + 4).coerceIn(10, 25)
+            Box(
+                Modifier.align(Alignment.BottomEnd)
+                    .size(diameter.dp)
+                    .background(MaterialTheme.colorScheme.callGreen, CircleShape)
+                    .border((if (diameter > 18) 3 else 2).dp, surface, CircleShape),
+            )
+        }
     }
 }
 
@@ -555,7 +579,8 @@ private fun ChatRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box {
-            Avatar(a, peer, title, s.metric("chat_avatar"))
+            PresenceAvatar(a, peer, title, s.metric("chat_avatar"), rowColor,
+                showPresence = !checked && category(chat) == "People")
             if (checked)
                 Icon(
                     LineIcons.Check,
@@ -565,14 +590,6 @@ private fun ChatRow(
                         .background(MaterialTheme.colorScheme.primary, CircleShape)
                         .padding(2.dp),
                     tint = MaterialTheme.colorScheme.onPrimary,
-                )
-            else if (category(chat) == "People" && peer?.optBoolean("online") == true)
-                Box(
-                    Modifier.size(14.dp)
-                        .align(Alignment.BottomEnd)
-                        .clip(CircleShape)
-                        .background(scheme.callGreen)
-                        .border(2.dp, rowColor, CircleShape)
                 )
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -618,7 +635,7 @@ private fun ChatRow(
                     color = tone,
                     fontSize = s.metric("preview").sp,
                     lineHeight = (s.metric("preview") * 1.45f).sp,
-                    fontWeight = FontWeight.Normal,
+                    fontWeight = FontWeight.Medium,
                     maxLines = s.number("preview_lines", 1).coerceIn(1, 4),
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -940,29 +957,30 @@ private fun ProfilePage(
     val bot = chat.optBoolean("is_bot_dm")
     val name = chat.title(a.uid)
     val peer = if (group) chat else chat.peer(a.uid) ?: chat.items("bots").firstOrNull()
-    val cover = (LocalConfiguration.current.screenHeightDp / 4).coerceIn(120, 236)
+    val cover = ((LocalConfiguration.current.screenHeightDp - 48) / 4).coerceIn(120, 236)
     val avatar = h.config.metric(if (bot) "bot_avatar" else "profile_avatar")
     BackHandler(onBack = close)
     Column(Modifier.fillMaxSize().background(scheme.surface)) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp).heightIn(min = 62.dp),
+            Modifier.fillMaxWidth().padding(start = 18.dp, end = 16.dp).heightIn(min = 62.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 t(if (group) "About group" else if (bot) "Bot" else "Profile"),
                 Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold,
             )
-            Tool(LineIcons.X, "Close", scheme.onSurfaceVariant, close)
+            RoundTool(LineIcons.X, "Close", 44, close)
         }
         Column(
-            Modifier.fillMaxWidth().elasticScroll().padding(horizontal = 18.dp, vertical = 6.dp),
+            Modifier.fillMaxWidth().elasticScroll().padding(start = 18.dp, end = 18.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(Modifier.fillMaxWidth().height((cover + avatar / 2 + 5).dp)) {
                 Box(
                     Modifier.fillMaxWidth().height(cover.dp)
                         .clip(RoundedCornerShape(11.dp))
-                        .background(Brush.linearGradient(listOf(scheme.softAccent, scheme.primary))),
+                        .background(Brush.linearGradient(listOf(scheme.softAccent, scheme.surface)))
+                        .landscape(scheme),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (!peer?.str("avatar_url").isNullOrBlank()) {
@@ -973,11 +991,15 @@ private fun ProfilePage(
                     }
                 }
                 Box(Modifier.align(Alignment.BottomCenter).background(scheme.surface, CircleShape).padding(4.dp)) {
-                    Avatar(a, peer, name, avatar)
+                    PresenceAvatar(a, peer, name, avatar, scheme.surface, !group && !bot)
                 }
             }
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(name, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
+            Column(
+                Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(name, fontSize = 23.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                 val status = when {
                     group -> chat.items("members").size.toString() + " " + t("members")
                     bot -> t("Bot")
@@ -985,20 +1007,22 @@ private fun ProfilePage(
                     else -> seenStatus(peer, LocalToday.current)
                 }
                 if (status.isNotBlank())
-                    Text(status, fontSize = 14.sp, color = if (status == t("Online")) scheme.callGreen else scheme.onSurfaceVariant)
+                    Text(status, fontSize = 14.sp, color = scheme.onSurfaceVariant)
             }
-            HorizontalDivider(color = scheme.outlineVariant)
+            if (group) HorizontalDivider(color = scheme.outlineVariant)
             if (!group) {
                 val handle = peer?.str("username").orEmpty()
                 if (handle.isNotBlank())
                     Row(
-                        Modifier.padding(vertical = 6.dp),
+                        Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 76.dp)
+                            .background(scheme.surfaceContainer, MaterialTheme.shapes.large)
+                            .padding(16.dp, 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         Icon(if (bot) LineIcons.Bot else LineIcons.UserRound, null,
-                            Modifier.size(20.dp), tint = scheme.onSurfaceVariant)
-                        Column {
+                            Modifier.size(20.dp), tint = scheme.onSoftAccent)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(t("User name"), fontSize = 13.sp, color = scheme.onSurfaceVariant)
                             SelectionContainer { Text("@$handle", fontWeight = FontWeight.SemiBold) }
                         }

@@ -253,12 +253,14 @@ fun Conversation(h: Hub, a: Account, id: String) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Avatar(
+                PresenceAvatar(
                     a,
                     if (chat.str("kind") == "group") chat
                     else peer ?: chat.items("bots").firstOrNull(),
                     title,
                     s.metric("header_avatar") - if (compact) 4 else 0,
+                    scheme.surface,
+                    category(chat) == "People",
                 )
                 Column(Modifier.weight(1f).padding(vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
@@ -698,6 +700,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                     val style = LocalTextStyle.current.copy(
                         color = scheme.onSurface,
                         fontSize = s.metric("composer").sp,
+                        fontWeight = FontWeight.Medium,
                         lineHeight = 1.45.em,
                     )
                     BasicTextField(
@@ -957,7 +960,8 @@ internal fun Bubble(
     val background = paint ?: scheme.background
     val foreground = paint?.ink() ?: scheme.onBackground
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Avatar(a, sender, author, s.metric("message_avatar"))
+        PresenceAvatar(a, sender, author, s.metric("message_avatar"), scheme.background,
+            showPresence = !mine && m.str("sender_bot_id").isBlank())
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Box(Modifier.fillMaxWidth()) {
                 Column(

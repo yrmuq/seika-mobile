@@ -215,7 +215,7 @@ fun VoicePlayer(h: Hub, a: Account, f: Obj, local: Boolean, save: () -> Unit) {
                         val x = (i + .5f) * step
                         val half = max(1.dp.toPx(), (wave?.bars?.get(i) ?: 0f) * size.height * .45f)
                         drawLine(
-                            if (i < progress * 40) accent else color.copy(alpha = .4f),
+                            if (i < progress * 40) accent else accent.copy(alpha = .54f),
                             Offset(x, center.y - half),
                             Offset(x, center.y + half),
                             step * .62f,
@@ -225,7 +225,7 @@ fun VoicePlayer(h: Hub, a: Account, f: Obj, local: Boolean, save: () -> Unit) {
                 }
                 Row(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -233,7 +233,7 @@ fun VoicePlayer(h: Hub, a: Account, f: Obj, local: Boolean, save: () -> Unit) {
                         fontSize = s.metric("time").sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f, fill = false),
                         overflow = TextOverflow.Ellipsis,
                     )
                     val speed = s.number("speed", 10)
@@ -244,7 +244,6 @@ fun VoicePlayer(h: Hub, a: Account, f: Obj, local: Boolean, save: () -> Unit) {
                             else -> "2×"
                         },
                         Modifier.clip(CircleShape)
-                            .background(scheme.softAccent)
                             .clickable {
                                 s["speed"] =
                                     when (speed) {
@@ -255,7 +254,7 @@ fun VoicePlayer(h: Hub, a: Account, f: Obj, local: Boolean, save: () -> Unit) {
                                 p.speed()
                             }
                             .padding(9.dp, 5.dp),
-                        fontSize = s.metric("bytes").sp,
+                        fontSize = s.metric("time").sp,
                         fontWeight = FontWeight.Bold,
                         color = scheme.onSoftAccent,
                         lineHeight = 1.3.em,

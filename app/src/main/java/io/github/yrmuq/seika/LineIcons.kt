@@ -243,4 +243,13 @@ internal object LineIcons {
         "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16",
         "M8 16H3v5",
     )
+    val Monitor = icon("monitor",
+        "M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2H4a2 2 0 0 1 -2 -2V5a2 2 0 0 1 2 -2Z",
+        "M8 21L16 21",
+        "M12 17L12 21",
+    )
+    val RotateCcw = icon("rotate-ccw",
+        "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8",
+        "M3 3v5h5",
+    )
 }

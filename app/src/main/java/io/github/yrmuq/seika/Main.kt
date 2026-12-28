@@ -40,6 +40,16 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import java.time.*
 import kotlinx.coroutines.*
 
+@Composable
+internal fun FragmentActivity.SystemBars(background: Color) {
+    val light = background.luminance() > .5f
+    SideEffect {
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        bars.isAppearanceLightStatusBars = light
+        bars.isAppearanceLightNavigationBars = light
+    }
+}
+
 class Main : FragmentActivity() {
     private var awaySince: Long? = null
     private var pending by mutableStateOf<Intent?>(null)
@@ -121,12 +131,7 @@ class Main : FragmentActivity() {
             }
             SeikaTheme(s) {
                 val scheme = MaterialTheme.colorScheme
-                val light = scheme.background.luminance() > .5f
-                SideEffect {
-                    val bars = WindowCompat.getInsetsController(window, window.decorView)
-                    bars.isAppearanceLightStatusBars = light
-                    bars.isAppearanceLightNavigationBars = light
-                }
+                SystemBars(scheme.background)
                 Surface(Modifier.fillMaxSize(), color = scheme.background) {
                     val c = h.calls
                     val a = h.active
@@ -327,16 +332,29 @@ fun Form(value: String, label: String, secret: Boolean = false, change: (String)
 }
 
 @Composable
+internal fun RoundTool(icon: ImageVector, label: String, diameter: Int, action: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    IconButton(action, Modifier.size(48.dp)) {
+        Box(
+            Modifier.size(diameter.dp).background(scheme.surfaceContainer, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, t(label), Modifier.size(21.dp), tint = scheme.onSurface)
+        }
+    }
+}
+
+@Composable
 internal fun PageHeader(title: String, back: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth()
             .background(scheme.surface)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
-        Tool(LineIcons.ArrowLeft, "Back", scheme.onSurface, back)
+        RoundTool(LineIcons.ArrowLeft, "Back", 42, back)
         Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
     }
     HorizontalDivider(color = scheme.outlineVariant)
@@ -368,14 +386,14 @@ private fun LoginField(
     var reveal by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(t(label), fontWeight = FontWeight.Medium, fontSize = 13.sp, color = scheme.onSurfaceVariant)
+        Text(t(label), fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = scheme.onSurfaceVariant)
         BasicTextField(
             value,
             change,
             Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = type),
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface, fontWeight = FontWeight.Medium),
             cursorBrush = SolidColor(scheme.primary),
             visualTransformation = if (secret && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
             decorationBox = { input ->
@@ -423,7 +441,7 @@ fun Login(h: Hub, m: MobileModel) {
         Column(
             Modifier.widthIn(max = 420.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(15.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            horizontalAlignment = Alignment.Start,
         ) {
             Image(
                 androidx.compose.ui.res.painterResource(R.drawable.seika),
@@ -438,12 +456,12 @@ fun Login(h: Hub, m: MobileModel) {
                 }),
                 fontSize = 25.sp,
                 fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
+                textAlign = TextAlign.Start,
             )
             if (step == null) {
                 LoginField(host, "Server", LineIcons.Server, KeyboardType.Uri) { host = it }
                 LocalNetworkAccess(h, enabled = !busy)
-                LoginField(user, "Username", LineIcons.UserRound) { user = it }
+                LoginField(user, "User name", LineIcons.UserRound) { user = it }
                 LoginField(password, "Password", LineIcons.LockKeyhole, KeyboardType.Password) { password = it }
                 if (register) {
                     Choice("Gender", gender, genderOptions, "Select gender") { gender = it }
@@ -498,7 +516,7 @@ fun Login(h: Hub, m: MobileModel) {
                 shape = MaterialTheme.shapes.small,
                 enabled = !busy && (step != null || !register || gender in genderOptions),
             ) {
-                Text(if (register && step == null) t("Register") else t("Sign in"))
+                Text(if (register && step == null) t("Register") else t("Sign in"), fontSize = 15.sp)
             }
             if (step == null)
                 TextButton(
@@ -506,9 +524,10 @@ fun Login(h: Hub, m: MobileModel) {
                         register = !register
                         gender = ""
                     },
+                    modifier = Modifier.fillMaxWidth(),
                     enabled = !busy,
                 ) {
-                    Text(if (register) t("Sign in") else t("Register"))
+                    Text(if (register) t("Sign in") else t("Create account"), fontSize = 15.sp)
                 }
             if (step != null || h.active != null)
                 TextButton({ if (step != null) challenge = null else m.adding = false }) {

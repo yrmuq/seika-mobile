@@ -159,10 +159,10 @@ fun Preferences(h: Hub, a: Account, initialTab: String = "", close: () -> Unit) 
             PageHeader(t(section.ifBlank { "Settings" }), ::back)
             val page = Modifier.widthIn(max = s.metric("settings_width").dp).fillMaxWidth().elasticScroll()
             if (section.isEmpty()) {
-                Column(page.padding(horizontal = 15.dp, vertical = 5.dp)) {
+                Column(page.padding(horizontal = 14.dp, vertical = 14.dp)) {
                     Row(
                         Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
-                            .clickable { tab = "General" }.padding(9.dp, 16.dp),
+                            .clickable { tab = "General" }.padding(12.dp, 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
@@ -178,15 +178,17 @@ fun Preferences(h: Hub, a: Account, initialTab: String = "", close: () -> Unit) 
                                 overflow = TextOverflow.Ellipsis,
                             )
                             if (login.isNotBlank())
-                                Text("@$login", color = scheme.onSurfaceVariant, maxLines = 1,
+                                Text("@$login", fontSize = 13.sp, color = scheme.onSurfaceVariant, maxLines = 1,
                                     overflow = TextOverflow.Ellipsis)
                         }
+                        Icon(LineIcons.Pencil, t("Edit"), Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
                     }
                     HorizontalDivider(color = scheme.outlineVariant)
+                    Spacer(Modifier.height(7.dp))
                     for ((title, icon) in sections) {
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                                .clickable { tab = title }.padding(horizontal = 9.dp, vertical = 8.dp),
+                                .clickable { tab = title }.padding(horizontal = 11.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
@@ -196,7 +198,7 @@ fun Preferences(h: Hub, a: Account, initialTab: String = "", close: () -> Unit) 
                                 Modifier.size(21.dp),
                                 tint = scheme.onSurfaceVariant,
                             )
-                            Text(t(title), fontSize = s.metric("menu").sp, fontWeight = FontWeight.SemiBold)
+                            Text(t(title), fontSize = s.metric("menu").sp, fontWeight = FontWeight.Medium)
                         }
                         HorizontalDivider(color = scheme.outlineVariant)
                     }
@@ -289,22 +291,7 @@ fun Preferences(h: Hub, a: Account, initialTab: String = "", close: () -> Unit) 
                                     h.logout(a)
                                 }
                         }
-                        "Appearance" -> {
-                            PalettePreview(s)
-                            ThemePicker(s)
-                            Text(t("Preview lines"), fontWeight = FontWeight.SemiBold)
-                            SegmentedPill(
-                                listOf("1", "2", "3", "4"),
-                                s.number("preview_lines", 1).coerceIn(1, 4) - 1,
-                            ) { s["preview_lines"] = (it + 1).toString() }
-                            if (!s.appearance.fixed) {
-                                Toggle(s, "material", "Material You")
-                                if (!s.flag("material")) {
-                                    HorizontalDivider(color = scheme.outlineVariant)
-                                    ThemeColors(s)
-                                }
-                            }
-                        }
+                        "Appearance" -> AppearanceSettings(s)
                         "Sound" -> {
                             Toggle(s, "cues", "Call sounds", true)
                             Range(s, "mic", "Microphone", 100, 200) { h.calls.audio() }
