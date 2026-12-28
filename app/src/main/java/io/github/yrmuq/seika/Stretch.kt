@@ -95,6 +95,7 @@ private class EdgePull(
     private val scope: CoroutineScope,
     val limit: Float,
     val atEdge: (Float) -> Boolean,
+    val onDrag: (Float) -> Unit,
     val onPull: (Float) -> Unit,
 ) : NestedScrollConnection {
     var pull by mutableFloatStateOf(0f)
@@ -109,12 +110,14 @@ private class EdgePull(
         if (rebound?.isActive == true || !atEdge(pull)) {
             rebound?.cancel()
             pull = 0f
+            onDrag(0f)
             return Offset.Zero
         }
         // Unwind first. Any distance past zero belongs to the list again.
         if (pull * available.y >= 0f) return Offset.Zero
         val used = if (abs(available.y) < abs(pull)) available.y else -pull
         pull += used
+        onDrag(pull)
         return Offset(0f, used)
     }
 
@@ -126,10 +129,12 @@ private class EdgePull(
         if (source != NestedScrollSource.UserInput || !atEdge(available.y)) return Offset.Zero
         rebound?.cancel()
         pull = (pull + available.y).coerceIn(-limit, limit)
+        onDrag(pull)
         return Offset(0f, available.y)
     }
 
     override suspend fun onPreFling(available: Velocity): Velocity {
+        onDrag(0f)
         if (pull == 0f || rebound?.isActive == true) return Velocity.Zero
         val outward = releaseAtEdge(pull, available.y, atEdge(pull))
         if (outward) onPull(pull)
@@ -169,17 +174,20 @@ internal fun Modifier.stretchChatList(
     state: ScrollableState? = null,
     searchOpen: Boolean = false,
     reverseLayout: Boolean = false,
+    onTopProgress: ((Float) -> Unit)? = null,
     onTopPull: (() -> Unit)? = null,
 ): Modifier {
     val scope = rememberCoroutineScope()
     val limit = with(LocalDensity.current) { 140.dp.toPx() }
     val callback by rememberUpdatedState(onTopPull)
+    val progress by rememberUpdatedState(onTopProgress)
     val threshold by rememberUpdatedState(limit * if (searchOpen) .23f else .68f)
     val edge =
         remember(scope, state, limit, reverseLayout) {
             EdgePull(
                 scope,
                 limit,
+                onDrag = { amount -> progress?.invoke((amount / threshold).coerceIn(0f, 1f)) },
                 atEdge = { delta ->
                     atScrollEdge(
                         delta,
