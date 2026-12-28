@@ -41,6 +41,14 @@ internal class MessageAuthors(val chat: Obj?) {
         return message.str("sender_user_id").takeIf { it.isNotBlank() }?.let { members[it] }
     }
 
+    fun canDeleteBotMessage(message: Obj, uid: String): Boolean {
+        val bot = message.str("sender_bot_id")
+        return uid.isNotBlank() && bot.isNotBlank() && message.str("sender_user_id").isBlank() &&
+            message.isNull("call_history") && chat != null && chat.id == message.str("chat_id") &&
+            chat.str("kind") == "direct" && chat.optBoolean("is_bot_dm") &&
+            bots[bot]?.str("owner_id") == uid
+    }
+
     fun name(message: Obj, sender: Obj?): String =
         message.str("sender_name").ifBlank {
             sender?.str("display_name").orEmpty().ifBlank {

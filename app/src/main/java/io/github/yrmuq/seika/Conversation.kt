@@ -919,7 +919,7 @@ internal fun Bubble(
     d: Draft,
     authors: MessageAuthors = MessageAuthors(h.chats.firstOrNull { it.id == d.chat }),
 ) {
-    val mine = m.str("sender_user_id") == a.uid
+    val mine = m.str("sender_user_id") == a.uid && m.str("sender_bot_id").isBlank()
     val call = m.optJSONObject("call_history")
     var menu by remember { mutableStateOf(false) }
     var tapPos by remember { mutableStateOf(Offset.Zero) }
@@ -1170,7 +1170,7 @@ internal fun Bubble(
                                     d.startEdit(m)
                                 },
                             )
-                        if (mine)
+                        if (mine || authors.canDeleteBotMessage(m, a.uid))
                             DropdownMenuItem(
                                 leadingIcon = { Icon(LineIcons.Trash2, null) },
                                 text = { Text(t("Delete")) },

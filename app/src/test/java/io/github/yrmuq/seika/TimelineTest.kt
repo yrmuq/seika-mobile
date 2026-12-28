@@ -58,6 +58,25 @@ class TimelineTest {
     }
 
     @Test
+    fun botDeletionIsLimitedToTheOwnersConversationWithThatSender() {
+        val bot = json("bot_id" to "bot", "owner_id" to "owner")
+        val chat = json("id" to "dm", "kind" to "direct", "is_bot_dm" to true,
+            "bots" to JSONArray().put(bot))
+        val message = json("chat_id" to "dm", "sender_bot_id" to "bot")
+        val authors = MessageAuthors(chat)
+        assertTrue(authors.canDeleteBotMessage(message, "owner"))
+        assertFalse(authors.canDeleteBotMessage(message, "subscriber"))
+        assertFalse(authors.canDeleteBotMessage(json("chat_id" to "dm", "sender_bot_id" to "other"), "owner"))
+        assertFalse(authors.canDeleteBotMessage(json("chat_id" to "dm", "sender_user_id" to "bot"), "owner"))
+        assertFalse(authors.canDeleteBotMessage(json("chat_id" to "other", "sender_bot_id" to "bot"), "owner"))
+        assertFalse(MessageAuthors(null).canDeleteBotMessage(message, "owner"))
+        chat.put("kind", "group")
+        assertFalse(authors.canDeleteBotMessage(message, "owner"))
+        chat.put("kind", "direct").put("is_bot_dm", false)
+        assertFalse(authors.canDeleteBotMessage(message, "owner"))
+    }
+
+    @Test
     fun aBotAndMemberWithTheSameIdUseTheirOwnNamesAndAvatars() {
         val member = json("user_id" to "a", "display_name" to "Ada")
         val bot = json("bot_id" to "a", "name" to "Weather")
