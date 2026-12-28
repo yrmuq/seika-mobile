@@ -8,6 +8,14 @@ import org.junit.Test
 
 class ParityTest {
     @Test
+    fun mobileIconsParseOnTheSharedArtboard() {
+        // Initializing this object parses every path, including the menu and attachment icons.
+        assertEquals(24f, LineIcons.SquarePen.viewportWidth)
+        assertTrue(LineIcons.SendHorizontal.root.size > 0)
+        assertTrue(LineIcons.Phone.root.size > 0)
+    }
+
+    @Test
     fun shareableGroupsRespectPrivacyAndGovernance() {
         val ownPriv =
             json("id" to "1", "kind" to "group", "governance_mode" to "owner", "owner_id" to "me", "is_private" to true)
@@ -74,7 +82,7 @@ class ParityTest {
         assertEquals(listOf("All"), chatTabs(listOf(bot)))
         assertEquals(listOf("All", "People", "Bots"), chatTabs(listOf(bot, dm)))
         val chats = listOf(dm, bot, group)
-        assertEquals(listOf("All", "People", "Groups", "Bots"), chatTabs(chats))
+        assertEquals(listOf("All", "Groups", "People", "Bots"), chatTabs(chats))
         assertEquals(
             listOf("Groups", "People", "Bots"),
             chatSections(chats, "All").keys.toList(),
@@ -228,8 +236,8 @@ class ParityTest {
         defaults.forEach { (key, value) -> assertTrue(key, value in metricRange(key)) }
         assertTrue(0 in metricRange("message_footer_gap"))
         assertTrue(58 in metricRange("chat_row_height"))
-        assertEquals(44, defaults["tabs_height"])
-        assertEquals(64, defaults["chat_header_height"])
+        assertEquals(48, defaults["tabs_height"])
+        assertEquals(69, defaults["chat_header_height"])
     }
 
     @Test

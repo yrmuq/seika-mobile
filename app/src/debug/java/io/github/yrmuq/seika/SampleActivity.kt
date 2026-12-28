@@ -21,13 +21,17 @@ import org.json.JSONArray
 class SampleActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val screen = intent.getStringExtra("screen").orEmpty()
+        val reference = screen.startsWith("reference-")
         val h = Hub(application)
         val a =
             Account(
                 json(
                     "server" to "https://seika.invalid",
-                    "installation" to "sample",
-                    "user" to json("id" to "me", "display_name" to "Alex"),
+                    "installation" to if (reference) "reference" else "sample",
+                    "user" to if (reference)
+                        json("id" to "me", "display_name" to "Алексей Волков", "username" to "alex")
+                    else json("id" to "me", "display_name" to "Alex"),
                 ),
                 h.vault,
             )
@@ -69,10 +73,17 @@ class SampleActivity : FragmentActivity() {
             )
         val draft = Draft(h, a, "1")
         val m = MobileModel()
-        val screen = intent.getStringExtra("screen")
         if (screen == "header") h.selected = "1"
         setContent {
-            if (screen == "header") {
+            if (reference) {
+                if (!application.hub.ready) return@setContent
+                var prepared by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    prepareReference(h, a, intent.getStringExtra("theme").orEmpty(), screen)
+                    prepared = true
+                }
+                if (!prepared) return@setContent
+            } else if (screen == "header") {
                 if (!application.hub.ready) return@setContent
                 LaunchedEffect(Unit) { language(application, "ru") }
             }
@@ -82,7 +93,10 @@ class SampleActivity : FragmentActivity() {
                     color = MaterialTheme.colorScheme.background,
                 ) {
                     when (screen) {
-                        "header" -> Column { Conversation(h, a, "1") }
+                        "reference-login" -> Login(h, m)
+                        "reference-chat", "header" -> Column { Conversation(h, a, "1") }
+                        "reference-profile" -> Profile(h, a, h.chats.first { it.id == "1" }) { finish() }
+                        "reference-appearance" -> Preferences(h, a, "Appearance") { finish() }
                         "dev" ->
                             Column(
                                 Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
@@ -90,7 +104,7 @@ class SampleActivity : FragmentActivity() {
                             ) {
                                 Developer(h)
                             }
-                        "settings" -> Preferences(h, a) { finish() }
+                        "reference-settings", "settings" -> Preferences(h, a) { finish() }
                         "messages" ->
                             Column(
                                 Modifier.padding(12.dp).verticalScroll(rememberScrollState()),

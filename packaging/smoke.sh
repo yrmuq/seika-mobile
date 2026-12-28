@@ -32,13 +32,20 @@ for screen in chats messages header dev settings; do
         read -r width height < <(adb shell wm size | tr -d '\r' | awk -F'[: x]+' '/size:/ {w=$3;h=$4} END {print w,h}')
         adb shell input swipe "$((width * 7 / 10))" "$((height / 2))" "$((width * 46 / 100))" "$((height / 2))" 360
         sleep 1
+        adb shell uiautomator dump /sdcard/groups.xml
+        adb exec-out cat /sdcard/groups.xml > "$RUNNER_TEMP/groups.xml"
+        grep -q 'Studio' "$RUNNER_TEMP/groups.xml"
+        if grep -Eq 'Weather|Ada' "$RUNNER_TEMP/groups.xml"; then exit 1; fi
+        adb exec-out screencap -p > login-groups.png
+        adb shell input swipe "$((width * 7 / 10))" "$((height / 2))" "$((width * 46 / 100))" "$((height / 2))" 360
+        sleep 1
         adb shell uiautomator dump /sdcard/people.xml
         adb exec-out cat /sdcard/people.xml > "$RUNNER_TEMP/people.xml"
         grep -q 'Ada' "$RUNNER_TEMP/people.xml"
         if grep -q 'Weather' "$RUNNER_TEMP/people.xml"; then exit 1; fi
-        python3 - "$RUNNER_TEMP/chats.xml" "$RUNNER_TEMP/people.xml" <<'CHECK'
+        python3 - "$RUNNER_TEMP/chats.xml" "$RUNNER_TEMP/groups.xml" "$RUNNER_TEMP/people.xml" <<'CHECK'
 import re, sys, xml.etree.ElementTree as ET
-all_chats, people = [ET.parse(path) for path in sys.argv[1:]]
+all_chats, groups, people = [ET.parse(path) for path in sys.argv[1:]]
 assert sum(n.get('text') == 'People' for n in people.iter('node')) == 1
 
 def row_top(tree, label):
@@ -47,6 +54,7 @@ def row_top(tree, label):
             return int(re.findall(r'\d+', row.get('bounds'))[1])
     raise AssertionError(label)
 
+assert abs(row_top(all_chats, 'Studio') - row_top(groups, 'Studio')) <= 1
 assert abs(row_top(all_chats, 'Studio') - row_top(people, 'Ada')) <= 1
 CHECK
         adb exec-out screencap -p > login-people.png
@@ -87,3 +95,58 @@ sleep 2
 adb shell uiautomator dump /sdcard/security.xml
 adb exec-out cat /sdcard/security.xml | grep 'Fingerprint\|Отпечаток'
 adb exec-out screencap -p > login-security.png
+
+# Compare the actual app at 390 dp with the same Russian conversation in all four themes.
+# Optional images come from a trusted local mockup. CI uses initials and a generated landscape.
+if [[ -n ${SEIKA_REFERENCE_HTML:-} ]]; then
+    python3 - "$SEIKA_REFERENCE_HTML" "$app" <<'IMAGES'
+import base64, json, pathlib, subprocess, sys
+source = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+def array(key):
+    return json.JSONDecoder().raw_decode(source.split("," + key + "=", 1)[1])[0]
+pictures = array("pics")
+images = dict(enumerate(array("portraits")[:8]))
+images.update({8: pictures[2], "lake": pictures[0]})
+for name, data in images.items():
+    header, encoded = data.split(",", 1)
+    assert header == "data:image/webp;base64"
+    subprocess.run(["adb", "exec-in", "run-as", sys.argv[2], "sh", "-c",
+                    f"'cat > cache/reference-{name}.webp'"],
+                   input=base64.b64decode(encoded, validate=True), check=True)
+IMAGES
+fi
+adb shell wm density 160
+adb shell wm size 390x892
+adb shell settings put system font_scale 1.0
+for theme in light dark rose-white rose-black; do
+    screens=(list chat)
+    if [[ $theme == light ]]; then screens+=(profile settings appearance login); fi
+    for screen in "${screens[@]}"; do
+        name="reference-$screen-$theme"
+        adb shell am start -S -W -n "$app/io.github.yrmuq.seika.SampleActivity" \
+            --es screen "reference-$screen" --es theme "$theme"
+        sleep 3
+        adb shell pidof "$app" || { adb logcat -d -b crash; exit 1; }
+        adb shell uiautomator dump /sdcard/reference.xml
+        adb exec-out cat /sdcard/reference.xml > "$RUNNER_TEMP/$name.xml"
+        adb exec-out screencap -p > "login-$name.png"
+        python3 - "$RUNNER_TEMP/$name.xml" "$screen" <<'VERIFY'
+import sys, xml.etree.ElementTree as ET
+nodes = list(ET.parse(sys.argv[1]).iter("node"))
+labels = [node.get(k, "") for node in nodes for k in ("text", "content-desc")]
+required = {
+    "list": ["Алексей Волков", "Все", "Группы", "Люди", "Боты", "Студия 12", "Лиза Миронова"],
+    "chat": ["Лиза Миронова", "Красота! Поедем пораньше?", "Давай в восемь у метро?", "Отправить"],
+    "profile": ["Профиль", "Лиза Миронова", "@liza"],
+    "settings": ["Настройки", "Алексей Волков", "Оформление", "Безопасность"],
+    "appearance": ["Оформление", "Rose White", "Rose Black", "Material You"],
+    "login": ["Вход в Seika", "Войти"],
+}
+for label in required[sys.argv[2]]:
+    assert any(label in value for value in labels), (sys.argv[1], label, labels)
+if sys.argv[2] == "chat":
+    assert any(node.get("class") == "android.widget.EditText" and
+               "Давай в восемь у метро?" in node.get("text", "") for node in nodes)
+VERIFY
+    done
+done

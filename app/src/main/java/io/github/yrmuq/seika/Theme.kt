@@ -158,10 +158,16 @@ internal fun Appearance.palette(systemDark: Boolean): ColorScheme = when (resolv
 }
 
 internal val ColorScheme.softAccent get() = secondaryContainer
+internal val ColorScheme.callButton
+    get() = when (tertiary) {
+        light.tertiary -> Color(0xff0a9d60)
+        graphite.tertiary -> Color(0xff16b879)
+        else -> tertiary
+    }
 internal val ColorScheme.onSoftAccent get() = onSecondaryContainer
 
 @OptIn(ExperimentalTextApi::class)
-private val manrope =
+internal val manrope =
     FontFamily(
         *(400..800 step 100).map { weight ->
             Font(
@@ -172,9 +178,16 @@ private val manrope =
         }.toTypedArray()
     )
 
+private val inter = FontFamily(
+    Font(R.font.inter_regular, FontWeight.Normal),
+    Font(R.font.inter_medium, FontWeight.Medium),
+    Font(R.font.inter_semibold, FontWeight.SemiBold),
+    Font(R.font.inter_bold, FontWeight.Bold),
+)
+
 private fun seikaTypography(message: Int, menu: Int, action: Int): Typography {
     fun TextStyle.seika(size: Int, weight: FontWeight) = copy(
-        fontFamily = manrope,
+        fontFamily = inter,
         fontWeight = weight,
         fontSize = size.sp,
         lineHeight = 1.36.em,
@@ -203,9 +216,9 @@ private fun seikaTypography(message: Int, menu: Int, action: Int): Typography {
 
 private val seikaShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(18.dp),
+    small = RoundedCornerShape(9.dp),
+    medium = RoundedCornerShape(10.dp),
+    large = RoundedCornerShape(12.dp),
     extraLarge = RoundedCornerShape(26.dp),
 )
 

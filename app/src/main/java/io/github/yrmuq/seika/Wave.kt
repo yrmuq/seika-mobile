@@ -175,7 +175,7 @@ fun VoicePlayer(h: Hub, a: Account, f: Obj, local: Boolean, save: () -> Unit) {
                 ),
             ) {
                 Icon(
-                    if (active && !p.paused) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    if (active && !p.paused) LineIcons.Pause else LineIcons.Play,
                     t(if (active && !p.paused) "Pause" else "Play"),
                     Modifier.size(25.dp),
                 )
@@ -263,7 +263,7 @@ fun VoicePlayer(h: Hub, a: Account, f: Obj, local: Boolean, save: () -> Unit) {
                     )
                 }
             }
-            if (!local) Tool(Icons.Default.FileDownload, "Save", accent, save)
+            if (!local) Tool(LineIcons.ArrowDownToLine, "Save", accent, save)
         }
     }
     if (local) content()

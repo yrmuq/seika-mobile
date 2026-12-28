@@ -824,9 +824,9 @@ private fun FormattedBlock(h: Hub, raw: String, background: Color) {
             Text(
                 styled,
                 color = tone,
-                fontSize = font.sp,
-                lineHeight = 1.44.em,
-                fontWeight = FontWeight.Medium,
+                fontSize = (font - .5f).sp,
+                lineHeight = 1.55.em,
+                fontWeight = FontWeight.Normal,
                 letterSpacing = (-.01).em,
                 inlineContent = inline,
             )

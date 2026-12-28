@@ -49,31 +49,31 @@ fun language(context: Context, lang: String) {
 val defaults =
     linkedMapOf(
         "settings_width" to 560,
-        "tabs_height" to 44,
-        "chat_header_height" to 64,
-        "chat_row_height" to 75,
+        "tabs_height" to 48,
+        "chat_header_height" to 69,
+        "chat_row_height" to 67,
         "message_footer_gap" to 4,
         "link_height" to 34,
         "site_icon" to 18,
-        "chat_avatar" to 50,
-        "header_avatar" to 40,
+        "chat_avatar" to 46,
+        "header_avatar" to 39,
         "call_avatar" to 64,
         "card_width" to 146,
         "card_height" to 155,
-        "profile_avatar" to 80,
+        "profile_avatar" to 96,
         "message_avatar" to 35,
         "people_avatar" to 44,
         "bot_avatar" to 72,
         "read_avatar" to 24,
         "wave_width" to 160,
         "wave_height" to 32,
-        "card_padding" to 12,
+        "card_padding" to 14,
         "message" to 16,
         "time" to 12,
         "preview" to 14,
         "heading" to 22,
         "menu" to 15,
-        "chat_name" to 16,
+        "chat_name" to 15,
         "action" to 14,
         "tab" to 14,
         "section" to 13,
@@ -103,6 +103,9 @@ fun metricRange(k: String): IntRange =
         "badge" -> 9..28
         "chat_avatar" -> 23..100
         "message_avatar" -> 9..70
+        "profile_avatar" -> 40..192
+        "card_padding" -> 9..28
+        "chat_name" -> 9..32
         else -> defaults.getValue(k).let { (if (it < 32) 9 else it / 2)..it * 2 }
     }
 
@@ -111,7 +114,11 @@ class Settings(val context: Context, val scope: CoroutineScope) {
     var rev by mutableIntStateOf(0)
 
     suspend fun load() {
-        context.settingsStore.data.first().asMap().forEach { (k, v) -> map[k.name] = v.toString() }
+        loadValues(context.settingsStore.data.first().asMap().entries.associate { (k, v) -> k.name to v.toString() })
+    }
+
+    internal fun loadValues(values: Map<String, String>) {
+        map.putAll(values)
         language(context, get("language"))
         rev++
     }

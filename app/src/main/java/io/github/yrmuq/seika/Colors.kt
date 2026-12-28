@@ -69,12 +69,12 @@ internal fun ThemePicker(s: Settings) {
             maxWidth >= 260.dp * scale -> listOf(choices.take(3), choices.drop(3))
             else -> choices.chunked(2)
         }
-        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (row in rows) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (row in rows) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (choice in row) {
                     val chosen = selected == choice
                     val sample = choice.palette(systemDark)
-                    val shape = MaterialTheme.shapes.small
+                    val shape = RoundedCornerShape(14.dp)
                     Column(
                         Modifier.weight(1f)
                             .clip(shape)
@@ -97,7 +97,7 @@ internal fun ThemePicker(s: Settings) {
                                 Box(Modifier.align(Alignment.BottomEnd).fillMaxWidth(.72f).height(14.dp)
                                     .background(sample.secondary, CircleShape))
                             }
-                            if (chosen) Icon(Icons.Default.Check, null,
+                            if (chosen) Icon(LineIcons.Check, null,
                                 Modifier.align(Alignment.TopEnd).size(18.dp)
                                     .background(scheme.onSoftAccent, CircleShape).padding(2.dp),
                                 tint = scheme.softAccent)
@@ -116,22 +116,39 @@ internal fun ThemePicker(s: Settings) {
 @Composable
 internal fun PalettePreview(s: Settings) {
     val scheme = MaterialTheme.colorScheme
-    val shape = MaterialTheme.shapes.medium
+    val shape = RoundedCornerShape(14.dp)
     Column(
-        Modifier.fillMaxWidth().background(scheme.background, shape)
+        Modifier.fillMaxWidth().heightIn(min = 166.dp).background(scheme.surfaceContainer, shape)
             .border(1.dp, scheme.outlineVariant, shape).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
     ) {
         for (mine in listOf(false, true)) {
-            val color = s.messageColor(mine)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.size(30.dp).background(if (mine) scheme.secondary else scheme.softAccent, CircleShape))
-                Column(Modifier.weight(1f)) {
-                    Text(t(if (mine) "Messages" else "Replies"),
-                        fontSize = s.metric("author").sp, fontWeight = FontWeight.Bold,
-                        color = if (mine) scheme.onSoftAccent else scheme.onBackground)
-                    Box(Modifier.fillMaxWidth(if (mine) .67f else .91f).padding(top = 6.dp)
-                        .height(8.dp).background(color ?: scheme.onBackground.copy(alpha = .23f), CircleShape))
+            val color = s.messageColor(mine) ?: if (mine) scheme.softAccent else scheme.surface
+            val ink = s.messageColor(mine)?.ink() ?: if (mine) scheme.onSoftAccent else scheme.onSurface
+            Column(
+                Modifier.align(if (mine) Alignment.End else Alignment.Start)
+                    .background(color, MaterialTheme.shapes.large)
+                    .padding(10.dp, 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (!mine)
+                    Row(
+                        Modifier.background(scheme.tertiaryContainer, MaterialTheme.shapes.small).padding(8.dp, 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(LineIcons.File, null, Modifier.size(19.dp), tint = scheme.onTertiaryContainer)
+                        Text(t("Route.pdf"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                            color = scheme.onTertiaryContainer)
+                        Text(t("1.2 MB"), fontSize = 11.sp, color = scheme.onTertiaryContainer)
+                    }
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(t(if (mine) "Great, I’ll grab my backpack!" else "Here is our route"),
+                        Modifier.weight(1f, fill = false), color = ink, fontSize = 14.sp, lineHeight = 19.sp)
+                    Text(if (mine) "16:33" else "16:32", color = ink.copy(alpha = .8f), fontSize = 11.sp)
                 }
             }
         }

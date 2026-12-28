@@ -130,45 +130,45 @@ fun Range(
 }
 
 @Composable
-fun Preferences(h: Hub, a: Account, close: () -> Unit) {
+fun Preferences(h: Hub, a: Account, initialTab: String = "", close: () -> Unit) {
     val s = h.config
     val ctx = LocalContext.current
-    var tab by remember { mutableStateOf("") }
+    var tab by remember(initialTab) { mutableStateOf(initialTab) }
     val scheme = MaterialTheme.colorScheme
     val sections =
         linkedMapOf(
-            "General" to Icons.Outlined.Settings,
-            "Appearance" to Icons.Outlined.Palette,
-            "Sound" to Icons.Outlined.VolumeUp,
-            "Camera" to Icons.Outlined.Videocam,
-            "Notifications" to Icons.Outlined.Notifications,
-            "Security" to Icons.Outlined.Lock,
-            "Storage" to Icons.Outlined.Storage,
-            "About" to Icons.Outlined.Info,
+            "General" to LineIcons.Settings,
+            "Appearance" to LineIcons.Palette,
+            "Sound" to LineIcons.AudioLines,
+            "Camera" to LineIcons.Video,
+            "Notifications" to LineIcons.Bell,
+            "Security" to LineIcons.ShieldCheck,
+            "Storage" to LineIcons.HardDrive,
+            "About" to LineIcons.Info,
         )
     if (s.flag("dev")) sections["Dev"] = Icons.Outlined.Build
     fun back() {
-        if (tab == "") close() else tab = ""
+        if (tab.isEmpty() || tab == initialTab) close() else tab = ""
     }
     BackHandler { back() }
     SlidingPages(tab) { section ->
         Column(
-            Modifier.fillMaxSize().background(if (section.isEmpty()) scheme.surface else scheme.background),
+            Modifier.fillMaxSize().background(scheme.surface),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             PageHeader(t(section.ifBlank { "Settings" }), ::back)
             val page = Modifier.widthIn(max = s.metric("settings_width").dp).fillMaxWidth().elasticScroll()
             if (section.isEmpty()) {
-                Column(page.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Column(page.padding(horizontal = 15.dp, vertical = 5.dp)) {
                     Row(
                         Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
-                            .clickable { tab = "General" }.padding(12.dp, 16.dp),
+                            .clickable { tab = "General" }.padding(9.dp, 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         val name = a.user.str("display_name")
                         val login = a.user.str("username")
-                        Avatar(a, a.user, name, (s.metric("profile_avatar") * .8f).roundToInt())
+                        Avatar(a, a.user, name, (s.metric("profile_avatar") * .65f).roundToInt())
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
                                 name,
@@ -182,31 +182,28 @@ fun Preferences(h: Hub, a: Account, close: () -> Unit) {
                                     overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = scheme.outlineVariant)
+                    HorizontalDivider(color = scheme.outlineVariant)
                     for ((title, icon) in sections) {
                         Row(
-                            Modifier.fillMaxWidth().heightIn(min = 54.dp)
-                                .clickable { tab = title }.padding(horizontal = 12.dp, vertical = 8.dp),
+                            Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                                .clickable { tab = title }.padding(horizontal = 9.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Icon(
                                 icon,
                                 null,
-                                Modifier.size(24.dp),
+                                Modifier.size(21.dp),
                                 tint = scheme.onSurfaceVariant,
                             )
                             Text(t(title), fontSize = s.metric("menu").sp, fontWeight = FontWeight.SemiBold)
                         }
-                        HorizontalDivider(Modifier.padding(start = 50.dp), color = scheme.outlineVariant)
+                        HorizontalDivider(color = scheme.outlineVariant)
                     }
                 }
             } else
                 Column(
-                    page.padding(14.dp)
-                        .background(scheme.surface, MaterialTheme.shapes.large)
-                        .border(1.dp, scheme.outlineVariant, MaterialTheme.shapes.large)
-                        .padding(16.dp),
+                    page.padding(horizontal = 16.dp, vertical = 15.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     when (section) {
@@ -293,8 +290,8 @@ fun Preferences(h: Hub, a: Account, close: () -> Unit) {
                                 }
                         }
                         "Appearance" -> {
-                            ThemePicker(s)
                             PalettePreview(s)
+                            ThemePicker(s)
                             Text(t("Preview lines"), fontWeight = FontWeight.SemiBold)
                             SegmentedPill(
                                 listOf("1", "2", "3", "4"),

@@ -15,6 +15,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -328,18 +332,12 @@ internal fun PageHeader(title: String, back: () -> Unit) {
     Row(
         Modifier.fillMaxWidth()
             .background(scheme.surface)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
-        IconButton(
-            back,
-            Modifier.size(48.dp),
-            colors = IconButtonDefaults.iconButtonColors(containerColor = scheme.surfaceContainer),
-        ) {
-            Icon(Icons.Default.ArrowBack, t("Back"), Modifier.size(22.dp))
-        }
-        Heading(title)
+        Tool(LineIcons.ArrowLeft, "Back", scheme.onSurface, back)
+        Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
     }
     HorizontalDivider(color = scheme.outlineVariant)
 }
@@ -358,6 +356,52 @@ fun Page(title: String, back: () -> Unit, content: @Composable ColumnScope.() ->
 }
 
 @Composable
+private fun LoginField(
+    value: String,
+    label: String,
+    icon: ImageVector,
+    type: KeyboardType = KeyboardType.Text,
+    change: (String) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val secret = type == KeyboardType.Password
+    var reveal by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(t(label), fontWeight = FontWeight.Medium, fontSize = 13.sp, color = scheme.onSurfaceVariant)
+        BasicTextField(
+            value,
+            change,
+            Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = type),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+            cursorBrush = SolidColor(scheme.primary),
+            visualTransformation = if (secret && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
+            decorationBox = { input ->
+                Row(
+                    Modifier.heightIn(min = 49.dp)
+                        .background(scheme.surfaceContainer, MaterialTheme.shapes.small)
+                        .border(1.dp, if (focused) scheme.primary else scheme.outlineVariant, MaterialTheme.shapes.small)
+                        .padding(start = 14.dp, end = if (secret) 0.dp else 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(icon, t(label), Modifier.size(20.dp), tint = scheme.onSurfaceVariant)
+                    Box(Modifier.weight(1f)) { input() }
+                    if (secret)
+                        Tool(
+                            if (reveal) LineIcons.EyeOff else LineIcons.Eye,
+                            if (reveal) "Hide password" else "Show password",
+                            scheme.onSurfaceVariant,
+                        ) { reveal = !reveal }
+                }
+            },
+        )
+    }
+}
+
+@Composable
 fun Login(h: Hub, m: MobileModel) {
     BackHandler(enabled = m.adding) { m.adding = false }
     var host by remember { mutableStateOf(h.active?.server ?: "https://") }
@@ -370,51 +414,45 @@ fun Login(h: Hub, m: MobileModel) {
     var challenge by remember { mutableStateOf<Obj?>(null) }
     var busy by remember { mutableStateOf(false) }
     val request = rememberLauncherForActivityResult(RequestPermission()) {}
+    val step = challenge
     Column(
-        Modifier.fillMaxSize().elasticScroll().padding(16.dp),
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).elasticScroll().padding(22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         Column(
-            Modifier.widthIn(max = 480.dp)
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.extraLarge)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.extraLarge)
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.widthIn(max = 420.dp).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(15.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Image(androidx.compose.ui.res.painterResource(R.drawable.seika), null, Modifier.size(56.dp))
-                Heading(h.app.applicationInfo.loadLabel(h.app.packageManager).toString())
-            }
-            val step = challenge
+            Image(
+                androidx.compose.ui.res.painterResource(R.drawable.seika),
+                h.app.applicationInfo.loadLabel(h.app.packageManager).toString(),
+                Modifier.size(50.dp),
+            )
+            Text(
+                t(when {
+                    step != null -> "Verification"
+                    register -> "Registration"
+                    else -> "Sign in to Seika"
+                }),
+                fontSize = 25.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+            )
             if (step == null) {
-                Form(host, "Server") { host = it }
+                LoginField(host, "Server", LineIcons.Server, KeyboardType.Uri) { host = it }
                 LocalNetworkAccess(h, enabled = !busy)
-                Form(user, "Username") { user = it }
-                Form(password, "Password", true) { password = it }
+                LoginField(user, "Username", LineIcons.UserRound) { user = it }
+                LoginField(password, "Password", LineIcons.LockKeyhole, KeyboardType.Password) { password = it }
                 if (register) {
                     Choice("Gender", gender, genderOptions, "Select gender") { gender = it }
-                    Form(invite, "Invite code") { invite = it }
-                }
-                TextButton(
-                    {
-                        register = !register
-                        gender = ""
-                    },
-                    enabled = !busy,
-                ) {
-                    Text(if (register) t("Sign in") else t("Register"))
+                    LoginField(invite, "Invite code", LineIcons.Mail) { invite = it }
                 }
             } else {
                 if (step.str("totp_secret").isNotEmpty())
                     SelectionContainer { Text(step.str("totp_secret")) }
-                Form(code, "Authenticator code") { code = it }
+                LoginField(code, "Authenticator code", LineIcons.ShieldCheck, KeyboardType.NumberPassword) { code = it }
             }
             Button(
                 {
@@ -456,12 +494,22 @@ fun Login(h: Hub, m: MobileModel) {
                         }
                     }
                 },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                shape = MaterialTheme.shapes.large,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 49.dp),
+                shape = MaterialTheme.shapes.small,
                 enabled = !busy && (step != null || !register || gender in genderOptions),
             ) {
                 Text(if (register && step == null) t("Register") else t("Sign in"))
             }
+            if (step == null)
+                TextButton(
+                    {
+                        register = !register
+                        gender = ""
+                    },
+                    enabled = !busy,
+                ) {
+                    Text(if (register) t("Sign in") else t("Register"))
+                }
             if (step != null || h.active != null)
                 TextButton({ if (step != null) challenge = null else m.adding = false }) {
                     Text(t("Back"))

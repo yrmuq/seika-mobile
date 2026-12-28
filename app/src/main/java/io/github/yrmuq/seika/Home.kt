@@ -13,12 +13,14 @@ import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.Settings as SettingsOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.layout.ContentScale
@@ -36,6 +38,7 @@ import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -140,15 +143,52 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
 }
 
 @Composable
+private fun SearchPullIndicator(open: Boolean, progress: Float) {
+    if (progress <= 0f) return
+    val scheme = MaterialTheme.colorScheme
+    val ready = progress >= 1f
+    val tone = if (ready) scheme.onSoftAccent else scheme.onSurfaceVariant
+    Box(
+        Modifier.fillMaxWidth().height((62 * progress).dp).clipToBounds(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            Modifier.requiredHeight(36.dp)
+                .background(if (ready) scheme.softAccent else scheme.surfaceContainer, CircleShape)
+                .padding(horizontal = 15.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(if (open) LineIcons.X else LineIcons.Search, null, Modifier.size(17.dp), tint = tone)
+            Text(t(if (open) "Close search" else "Search chats"), fontSize = 14.sp,
+                fontWeight = FontWeight.Bold, color = tone, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
 private fun ChatList(h: Hub, a: Account, m: MobileModel) {
     val s = h.config
     val scheme = MaterialTheme.colorScheme
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    var switcher by remember { mutableStateOf(false) }
+    var switcher by remember(a.key) { mutableStateOf(false) }
+    var editAccount by remember(a.key) { mutableStateOf(false) }
+    var signOut by remember(a.key) { mutableStateOf(false) }
+    if (editAccount) {
+        Preferences(h, a, "General") { editAccount = false }
+        return
+    }
+    if (signOut)
+        Confirm(t("Sign out"), { signOut = false }) {
+            signOut = false
+            h.logout(a)
+        }
     var search by remember(a.key) { mutableStateOf(false) }
     var q by remember(a.key) { mutableStateOf("") }
     val categories = remember(h.chats) { chatTabs(h.chats) }
     val screen = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+    val compact = LocalConfiguration.current.screenWidthDp <= 362
+    val short = LocalConfiguration.current.screenHeightDp <= 700
     val showTime = with(LocalDensity.current) { screen.width.toDp() >= 320.dp && fontScale < 1.5f }
     val picked = remember(a.key) { mutableStateListOf<String>() }
     val selected = h.chats.filter { it.id in picked }
@@ -181,7 +221,8 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel) {
         )
     }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(horizontal = 14.dp),
+        Modifier.fillMaxWidth().heightIn(min = if (short) 60.dp else 69.dp)
+            .padding(start = if (compact) 10.dp else 19.dp, end = if (compact) 5.dp else 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selected.isNotEmpty()) {
@@ -202,21 +243,41 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Avatar(a, a.user, owner, s.metric("header_avatar"))
+                    Avatar(a, a.user, owner, s.metric("header_avatar") + if (compact) 0 else 3)
                     Text(
                         owner.ifBlank { t("Chats") },
                         Modifier.weight(1f, fill = false),
                         style = MaterialTheme.typography.titleMedium,
-                        fontSize = s.metric("chat_name").sp,
+                        fontSize = (s.metric("chat_name") + 1).sp,
                         letterSpacing = (-.3).sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Icon(Icons.Default.ExpandMore, null, Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
+                    if (LocalConfiguration.current.screenWidthDp > 331)
+                        Icon(LineIcons.ChevronDown, null, Modifier.size(15.dp), tint = scheme.onSurfaceVariant)
                 }
                 DropdownMenu(switcher, { switcher = false }) {
+                    DropdownMenuItem(
+                        leadingIcon = { Avatar(a, a.user, owner, 52) },
+                        text = {
+                            Column {
+                                Text(owner, fontWeight = FontWeight.SemiBold)
+                                Text("@" + a.user.str("username"), color = scheme.onSurfaceVariant)
+                            }
+                        },
+                        trailingIcon = { Icon(LineIcons.Pencil, t("Edit"), tint = scheme.onSoftAccent) },
+                        onClick = {
+                            switcher = false
+                            editAccount = true
+                        },
+                    )
+                    HorizontalDivider(color = scheme.outlineVariant)
                     h.accounts.forEach { account ->
                         DropdownMenuItem(
+                            leadingIcon = { Avatar(account, account.user, account.user.str("display_name"), 34) },
+                            trailingIcon = {
+                                if (account.key == a.key) Icon(LineIcons.Check, null, tint = scheme.onSoftAccent)
+                            },
                             text = {
                                 Column {
                                     Text(
@@ -234,16 +295,33 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel) {
                         )
                     }
                     DropdownMenuItem(
+                        leadingIcon = { Icon(LineIcons.UserPlus, null) },
                         text = { Text(t("Add account")) },
                         onClick = {
                             switcher = false
                             m.adding = true
                         },
                     )
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(LineIcons.Settings, null) },
+                        text = { Text(t("Settings")) },
+                        onClick = {
+                            switcher = false
+                            m.settings = true
+                        },
+                    )
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(LineIcons.LogOut, null, tint = scheme.error) },
+                        text = { Text(t("Sign out"), color = scheme.error) },
+                        onClick = {
+                            switcher = false
+                            signOut = true
+                        },
+                    )
                 }
             }
-            Tool(Icons.Default.Add, "Create", scheme.onSoftAccent) { m.find = true }
-            Tool(Icons.Outlined.SettingsOutline, "Settings", scheme.onSurfaceVariant) { m.settings = true }
+            Tool(LineIcons.SquarePen, "Create", scheme.onSoftAccent) { m.find = true }
+            Tool(LineIcons.Settings, "Settings", scheme.onSurfaceVariant) { m.settings = true }
         }
     }
     AnimatedVisibility(
@@ -254,7 +332,7 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel) {
         SearchPill(
             q,
             { q = it },
-            modifier = Modifier.padding(horizontal = 15.dp, vertical = 4.dp),
+            modifier = Modifier.padding(start = 15.dp, end = 15.dp, top = 2.dp, bottom = 4.dp),
             placeholder = "Search chats",
             close = ::closeSearch,
         )
@@ -271,11 +349,14 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel) {
             categories,
             pages.currentPage,
             pages.currentPage + pages.currentPageOffsetFraction,
-            Modifier.padding(15.dp, 4.dp),
+            Modifier.padding(start = 15.dp, end = 15.dp, bottom = 4.dp),
+            s,
         ) { i ->
             scope.launch { pages.animateScrollToPage(i) }
         }
     }
+    var progress by remember(pages.settledPage, search) { mutableFloatStateOf(0f) }
+    if (picked.isEmpty()) SearchPullIndicator(search, progress)
     // Reserve exactly one heading above the first row on every page, even with custom fonts.
     val measurer = rememberTextMeasurer()
     val headingStyle = LocalTextStyle.current
@@ -284,7 +365,7 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel) {
             val font = maxOf(s.metric("section"), s.metric("badge"))
             val textHeight =
                 measurer.measure("Ag", style = headingStyle.copy(fontSize = font.sp)).size.height
-            maxOf(40.dp, textHeight.toDp() + 12.dp)
+            maxOf(37.dp, textHeight.toDp() + 12.dp)
         }
     val platform = LocalViewConfiguration.current
     val swipes =
@@ -317,7 +398,10 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel) {
             CompositionLocalProvider(LocalViewConfiguration provides platform) {
                 val listState = rememberLazyListState()
                 LazyColumn(
-                    Modifier.fillMaxSize().stretchChatList(listState, search) {
+                    Modifier.fillMaxSize().stretchChatList(
+                        listState, search,
+                        onTopProgress = { if (page == pages.settledPage) progress = it },
+                    ) {
                         if (picked.isEmpty()) {
                             if (search) closeSearch() else search = true
                         }
@@ -355,8 +439,8 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel) {
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
-                                    if (hidden) Icons.Default.ChevronRight
-                                    else Icons.Default.ExpandMore,
+                                    if (hidden) LineIcons.ChevronRight
+                                    else LineIcons.ChevronDown,
                                     null,
                                     Modifier.size(17.dp),
                                     tint = scheme.onSurfaceVariant,
@@ -401,7 +485,7 @@ fun category(c: Obj) =
 fun chatTabs(chats: List<Obj>): List<String> {
     val present = chats.map(::category).toSet()
     return if (present.size < 2) listOf("All")
-    else listOf("All") + listOf("People", "Groups", "Bots").filter { it in present }
+    else listOf("All") + listOf("Groups", "People", "Bots").filter { it in present }
 }
 
 private fun Obj.lastMessageInstant(): Instant =
@@ -443,6 +527,16 @@ private fun ChatRow(
     val scheme = MaterialTheme.colorScheme
     val selected = checked || h.selected == chat.id
     val rowColor = if (selected) scheme.softAccent else scheme.surfaceContainerLow
+    val activeCall =
+        chat.str("active_call_id").isNotEmpty() ||
+            chat.optJSONObject("last_call_history")?.optBoolean("active") == true
+    val hist = chat.optJSONObject("last_call_history")
+    val missedCall =
+        !activeCall &&
+            hist != null &&
+            !hist.optBoolean("answered") &&
+            !group &&
+            hist.str("initiator") != a.uid
     val today = LocalToday.current
     val time = chat.str("last_message_at")
     val timestamp = remember(time, today, showTime) {
@@ -464,7 +558,7 @@ private fun ChatRow(
             Avatar(a, peer, title, s.metric("chat_avatar"))
             if (checked)
                 Icon(
-                    Icons.Default.Check,
+                    LineIcons.Check,
                     t("Selected"),
                     Modifier.align(Alignment.BottomEnd)
                         .size(19.dp)
@@ -481,12 +575,12 @@ private fun ChatRow(
                         .border(2.dp, rowColor, CircleShape)
                 )
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     title,
                     Modifier.weight(1f, fill = false),
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight(650),
                     fontSize = s.metric("chat_name").sp,
                     lineHeight = (s.metric("chat_name") * 1.3f).sp,
                     letterSpacing = (-.2).sp,
@@ -495,7 +589,7 @@ private fun ChatRow(
                 )
                 if (muted)
                     Icon(
-                        Icons.Default.VolumeOff,
+                        LineIcons.BellOff,
                         t("Notifications muted"),
                         Modifier.padding(start = 5.dp).size(16.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -504,35 +598,35 @@ private fun ChatRow(
             val preview = chat.str("last_message_preview")
             val spoiler = t("Spoiler")
             val hidden = t("Hidden")
-            Text(
-                chat.optJSONObject("last_call_history")?.let {
-                    if (it.optBoolean("active")) t("Call started")
-                    else historyLabel(it, a.uid, group)
-                }
-                    ?: remember(preview, spoiler, hidden) {
+            val voice = hist == null && (preview == t("Voice message") || preview == "Voice message")
+            val tone = when {
+                missedCall -> scheme.callRed
+                selected || voice -> scheme.onSoftAccent
+                else -> scheme.onSurfaceVariant
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (missedCall || voice)
+                    Icon(if (missedCall) LineIcons.PhoneMissed else LineIcons.Mic,
+                        null, Modifier.size(15.dp), tint = tone)
+                Text(
+                    hist?.let {
+                        if (it.optBoolean("active")) t("Call started")
+                        else historyLabel(it, a.uid, group)
+                    } ?: if (voice) t("Voice message") else remember(preview, spoiler, hidden) {
                         plainPreview(preview, spoiler, hidden).trimStart { it == ' ' || it == '\t' }
                     },
-                color = if (selected) scheme.onSoftAccent else scheme.onSurfaceVariant,
-                fontSize = s.metric("preview").sp,
-                lineHeight = (s.metric("preview") * 1.35f).sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = s.number("preview_lines", 1).coerceIn(1, 4),
-                overflow = TextOverflow.Ellipsis,
-            )
+                    color = tone,
+                    fontSize = s.metric("preview").sp,
+                    lineHeight = (s.metric("preview") * 1.45f).sp,
+                    fontWeight = FontWeight.Normal,
+                    maxLines = s.number("preview_lines", 1).coerceIn(1, 4),
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
-        val activeCall =
-            chat.str("active_call_id").isNotEmpty() ||
-                chat.optJSONObject("last_call_history")?.optBoolean("active") == true
-        val hist = chat.optJSONObject("last_call_history")
-        val missedCall =
-            !activeCall &&
-                hist != null &&
-                !hist.optBoolean("answered") &&
-                !group &&
-                hist.str("initiator") != a.uid
         val unreadCount = chat.optInt("unread_count")
         val manualUnread = chat.optBoolean("manual_unread")
-        val indicators = activeCall || missedCall || unreadCount > 0 || manualUnread
+        val indicators = activeCall || unreadCount > 0 || manualUnread
         if (timestamp.isNotEmpty() || indicators)
             Column(
                 horizontalAlignment = Alignment.End,
@@ -554,18 +648,11 @@ private fun ChatRow(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         if (activeCall)
-                            Icon(Icons.Default.Call, t("Call"), Modifier.size(19.dp), tint = scheme.callGreen)
-                        else if (missedCall)
-                            Icon(
-                                Icons.Default.CallMissed,
-                                t("Missed call"),
-                                Modifier.size(18.dp),
-                                tint = scheme.callRed,
-                            )
+                            Icon(LineIcons.Phone, t("Call"), Modifier.size(19.dp), tint = scheme.callGreen)
                         if (unreadCount > 0)
                             Box(
-                                Modifier.defaultMinSize(minWidth = 21.dp, minHeight = 21.dp)
-                                    .background(scheme.secondary, CircleShape)
+                                Modifier.defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
+                                    .background(if (s.appearance.fixed) scheme.secondary else scheme.primary, CircleShape)
                                     .padding(horizontal = 5.dp, vertical = 1.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -578,11 +665,11 @@ private fun ChatRow(
                                     fontSize = font.sp,
                                     lineHeight = (font * 1.3f).sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = scheme.onSecondary,
+                                    color = if (s.appearance.fixed) scheme.onSecondary else scheme.onPrimary,
                                 )
                             }
                         else if (manualUnread)
-                            Box(Modifier.size(10.dp).background(scheme.secondary, CircleShape))
+                            Box(Modifier.size(10.dp).background(if (s.appearance.fixed) scheme.secondary else scheme.primary, CircleShape))
                     }
                 else Spacer(Modifier.height(21.dp))
             }
@@ -634,9 +721,17 @@ fun Directory(h: Hub, a: Account, close: () -> Unit) {
             q = ""
         }
         if (mode == 1)
-            Button({ creating = "group" }, Modifier.fillMaxWidth()) { Text(t("Create group")) }
+            Button({ creating = "group" }, Modifier.fillMaxWidth()) {
+                Icon(LineIcons.Users, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(t("Create group"))
+            }
         if (mode == 2)
-            Button({ creating = "bot" }, Modifier.fillMaxWidth()) { Text(t("Create bot")) }
+            Button({ creating = "bot" }, Modifier.fillMaxWidth()) {
+                Icon(LineIcons.Bot, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(t("Create bot"))
+            }
         val items =
             when (mode) {
                 0 -> users
@@ -833,6 +928,88 @@ private fun CreateBotPage(h: Hub, a: Account, back: () -> Unit) {
 }
 
 @Composable
+private fun ProfilePage(
+    h: Hub,
+    a: Account,
+    chat: Obj,
+    close: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val group = chat.str("kind") == "group"
+    val bot = chat.optBoolean("is_bot_dm")
+    val name = chat.title(a.uid)
+    val peer = if (group) chat else chat.peer(a.uid) ?: chat.items("bots").firstOrNull()
+    val cover = (LocalConfiguration.current.screenHeightDp / 4).coerceIn(120, 236)
+    val avatar = h.config.metric(if (bot) "bot_avatar" else "profile_avatar")
+    BackHandler(onBack = close)
+    Column(Modifier.fillMaxSize().background(scheme.surface)) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp).heightIn(min = 62.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                t(if (group) "About group" else if (bot) "Bot" else "Profile"),
+                Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold,
+            )
+            Tool(LineIcons.X, "Close", scheme.onSurfaceVariant, close)
+        }
+        Column(
+            Modifier.fillMaxWidth().elasticScroll().padding(horizontal = 18.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.fillMaxWidth().height((cover + avatar / 2 + 5).dp)) {
+                Box(
+                    Modifier.fillMaxWidth().height(cover.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(Brush.linearGradient(listOf(scheme.softAccent, scheme.primary))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (!peer?.str("avatar_url").isNullOrBlank()) {
+                        val imageSize = LocalConfiguration.current.screenWidthDp.coerceIn(320, 680) + 60
+                        Box(Modifier.requiredSize(imageSize.dp).blur(22.dp)) {
+                            Avatar(a, peer, name, imageSize)
+                        }
+                    }
+                }
+                Box(Modifier.align(Alignment.BottomCenter).background(scheme.surface, CircleShape).padding(4.dp)) {
+                    Avatar(a, peer, name, avatar)
+                }
+            }
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(name, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
+                val status = when {
+                    group -> chat.items("members").size.toString() + " " + t("members")
+                    bot -> t("Bot")
+                    peer?.optBoolean("online") == true -> t("Online")
+                    else -> seenStatus(peer, LocalToday.current)
+                }
+                if (status.isNotBlank())
+                    Text(status, fontSize = 14.sp, color = if (status == t("Online")) scheme.callGreen else scheme.onSurfaceVariant)
+            }
+            HorizontalDivider(color = scheme.outlineVariant)
+            if (!group) {
+                val handle = peer?.str("username").orEmpty()
+                if (handle.isNotBlank())
+                    Row(
+                        Modifier.padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(if (bot) LineIcons.Bot else LineIcons.UserRound, null,
+                            Modifier.size(20.dp), tint = scheme.onSurfaceVariant)
+                        Column {
+                            Text(t("User name"), fontSize = 13.sp, color = scheme.onSurfaceVariant)
+                            SelectionContainer { Text("@$handle", fontWeight = FontWeight.SemiBold) }
+                        }
+                    }
+            }
+            content()
+        }
+    }
+}
+
+@Composable
 fun Profile(h: Hub, a: Account, c: Obj, close: () -> Unit) {
     var votes by remember { mutableStateOf(listOf<Obj>()) }
     var title by remember { mutableStateOf("") }
@@ -842,23 +1019,18 @@ fun Profile(h: Hub, a: Account, c: Obj, close: () -> Unit) {
         h.task { votes = a.list("chats/$chat/votes") }
     }
     LaunchedEffect(chat, h.votesRevision) { if (group && c.str("governance_mode") == "communist") load() }
-    Page(c.title(a.uid), close) {
-        for (user in c.items("members") + c.items("bots")) {
-            if (!group && user.str("user_id") == a.uid) continue
+    ProfilePage(h, a, c, close) {
+        if (group) for (user in c.items("members") + c.items("bots")) {
             val name = user.str("display_name").ifBlank { user.str("name") }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Avatar(
-                    a,
-                    user,
-                    name,
-                    h.config.metric(if (user.has("bot_id")) "bot_avatar" else "profile_avatar"),
-                )
+                Avatar(a, user, name, h.config.metric("header_avatar"))
                 Column {
-                    Heading(name)
-                    Text("@" + user.str("username"))
+                    Text(name, fontWeight = FontWeight.SemiBold)
+                    if (user.str("username").isNotBlank())
+                        Text("@" + user.str("username"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

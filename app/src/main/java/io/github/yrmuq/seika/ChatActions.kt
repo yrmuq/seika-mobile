@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
@@ -77,9 +78,9 @@ internal fun SegmentedPill(
     selected: Int,
     position: Float = selected.toFloat(),
     modifier: Modifier = Modifier,
+    s: Settings = LocalContext.current.hub.config,
     onSelect: (Int) -> Unit,
 ) {
-    val s = LocalContext.current.hub.config
     val scheme = MaterialTheme.colorScheme
     val surface = scheme.surfaceContainerHigh
     val edge = when {
@@ -88,7 +89,19 @@ internal fun SegmentedPill(
         else -> scheme.outlineVariant
     }
     val pill = scheme.secondary
-    val count = labels.size.coerceAtLeast(1)
+    val weights = remember(labels) {
+        labels.map { when (it) {
+            "Groups" -> 1.30f
+            "People" -> 1.15f
+            else -> 1f
+        } }
+    }
+    val count = weights.size
+    if (count == 0) return
+    val tabSize = s.metric("tab")
+    val font = if (tabSize == 14 && labels.first() == "All")
+        if (LocalConfiguration.current.screenWidthDp <= 350) 13.5.sp else 14.5.sp
+    else tabSize.sp
     Box(
         modifier
             .fillMaxWidth()
@@ -99,11 +112,17 @@ internal fun SegmentedPill(
     ) {
         Box(
             Modifier.matchParentSize().drawBehind {
-                val width = size.width / count
+                val unit = (size.width - (count - 1) * 1.dp.toPx()) / weights.sum()
                 val x = position.coerceIn(0f, (count - 1).toFloat())
+                val index = x.toInt()
+                val progress = x - index
+                val next = weights.getOrElse(index + 1) { weights[index] }
+                val width = unit * (weights[index] + (next - weights[index]) * progress)
+                var left = progress * (weights[index] * unit + 1.dp.toPx())
+                for (i in 0 until index) left += weights[i] * unit + 1.dp.toPx()
                 drawRoundRect(
                     pill,
-                    Offset(width * x, 0f),
+                    Offset(left, 0f),
                     Size(width, size.height),
                     CornerRadius(size.height / 2),
                 )
@@ -111,24 +130,27 @@ internal fun SegmentedPill(
         )
         Row(
             Modifier.fillMaxWidth().selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(1.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             labels.forEachIndexed { i, label ->
                 val active = selected == i
                 Text(
                     t(label),
-                    Modifier.weight(1f)
+                    Modifier.weight(weights[i])
                         .selectable(active, role = Role.Tab) { onSelect(i) }
                         .heightIn(min = (s.metric("tabs_height") - 8).dp)
                         .wrapContentHeight(Alignment.CenterVertically),
-                    fontSize = s.metric("tab").sp,
+                    fontSize = font,
+                    fontFamily = manrope,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                    fontWeight = if (active) FontWeight(650) else FontWeight.SemiBold,
                     letterSpacing = (-.2).sp,
                     color =
                         if (active) scheme.onSecondary
+                        else if (surface == Color(0xffe3ebf6)) Color(0xff465b77)
                         else scheme.onSurfaceVariant.readableOn(surface, scheme.onSurface),
                 )
             }
@@ -152,15 +174,19 @@ internal fun SearchPill(
     val scheme = MaterialTheme.colorScheme
     var focused by remember { mutableStateOf(false) }
     val font = (s.metric("tab") + 2).sp
+    val chatSearch = placeholder == "Search chats"
+    val appearance = s.appearance
+    val shape = if (chatSearch) RoundedCornerShape(11.dp) else CircleShape
+    val background = if (chatSearch && !appearance.fixed) scheme.surface else scheme.surfaceContainer
     BasicTextField(
         value,
         change,
         modifier
             .fillMaxWidth()
-            .height(s.metric("tabs_height").dp)
-            .clip(CircleShape)
-            .background(scheme.surfaceContainer)
-            .then(if (focused) Modifier.border(2.dp, scheme.primary, CircleShape) else Modifier)
+            .height((s.metric("tabs_height") - if (chatSearch) 3 else 0).dp)
+            .clip(shape)
+            .background(background)
+            .then(if (focused) Modifier.border(1.dp, scheme.primary, shape) else Modifier)
             .focusRequester(focus)
             .onFocusChanged { focused = it.isFocused }
             .pointerInput(close != null) {
@@ -187,7 +213,7 @@ internal fun SearchPill(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(Icons.Default.Search, null, Modifier.size(21.dp), tint = scheme.onSurfaceVariant)
+                Icon(LineIcons.Search, null, Modifier.size(21.dp), tint = scheme.onSurfaceVariant)
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     if (value.isEmpty())
                         Text(
@@ -201,7 +227,7 @@ internal fun SearchPill(
                 }
                 if (value.isNotEmpty() || close != null)
                     IconButton({ if (value.isEmpty()) close?.invoke() else change("") }) {
-                        Icon(Icons.Default.Close, t(if (value.isEmpty()) "Close" else "Clear search"),
+                        Icon(LineIcons.X, t(if (value.isEmpty()) "Close" else "Clear search"),
                             Modifier.size(19.dp))
                     }
             }
@@ -352,11 +378,11 @@ internal fun RowScope.SelectionBar(
         }
     }
     BackHandler { clear() }
-    Tool(Icons.Default.Close, "Close", action = clear)
+    Tool(LineIcons.X, "Close", action = clear)
     Box(Modifier.weight(1f)) { Heading(selected.size.toString()) }
     Box {
         Tool(
-            if (allMuted) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+            if (allMuted) LineIcons.Volume2 else LineIcons.VolumeX,
             if (allMuted) "Enable notifications" else "Mute notifications",
         ) {
             if (allMuted) apply("mute") else menu = true
@@ -369,7 +395,7 @@ internal fun RowScope.SelectionBar(
         }
     }
     Tool(Icons.Default.RadioButtonChecked, "Mark as unread") { apply("unread") }
-    Tool(Icons.Default.Delete, "Delete") {
+    Tool(LineIcons.Trash2, "Delete") {
         when {
             selected.any {
                 it.str("kind") == "group" &&

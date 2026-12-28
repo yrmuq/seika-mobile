@@ -14,12 +14,14 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -229,14 +231,17 @@ fun Conversation(h: Hub, a: Account, id: String) {
             q = ""
         } else h.open("")
     }
+    val compact = LocalConfiguration.current.screenWidthDp <= 362
+    val short = LocalConfiguration.current.screenHeightDp <= 700
+    val headerHeight = if (short && s["dev.chat_header_height"].isBlank()) 60 else s.metric("chat_header_height")
     Row(
         Modifier.fillMaxWidth()
             .background(scheme.surface)
-            .heightIn(min = s.metric("chat_header_height").dp)
+            .heightIn(min = headerHeight.dp)
             .padding(start = 2.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Tool(Icons.Default.KeyboardArrowLeft, "Back", scheme.onSurfaceVariant) { h.open("") }
+        Tool(LineIcons.ArrowLeft, "Back", scheme.onSurface) { h.open("") }
         if (chat != null) {
             val title = chat.title(a.uid)
             val peer = chat.peer(a.uid) ?: chat.items("bots").firstOrNull()
@@ -246,14 +251,14 @@ fun Conversation(h: Hub, a: Account, id: String) {
                     .clickable { profile = true }
                     .heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Avatar(
                     a,
                     if (chat.str("kind") == "group") chat
                     else peer ?: chat.items("bots").firstOrNull(),
                     title,
-                    s.metric("header_avatar"),
+                    s.metric("header_avatar") - if (compact) 4 else 0,
                 )
                 Column(Modifier.weight(1f).padding(vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
@@ -261,7 +266,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         color = scheme.onSurface,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
-                        fontSize = s.metric("chat_name").sp,
+                        fontSize = (s.metric("chat_name") + 1).sp,
                         lineHeight = 1.28.em,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -279,8 +284,12 @@ fun Conversation(h: Hub, a: Account, id: String) {
                     if (status.isNotEmpty())
                         Text(
                             status,
-                            color = if (h.writing.isNotEmpty()) scheme.onSoftAccent else scheme.onSurfaceVariant,
-                            fontSize = s.metric("status").sp,
+                            color = when {
+                                h.writing.isNotEmpty() -> scheme.onSoftAccent
+                                status == t("Online") -> scheme.callGreen
+                                else -> scheme.onSurfaceVariant
+                            },
+                            fontSize = (s.metric("status") - .5f).sp,
                             lineHeight = 1.3.em,
                             fontWeight = FontWeight.Medium,
                             maxLines = 2,
@@ -289,7 +298,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                 }
             }
         } else Spacer(Modifier.weight(1f))
-        Tool(Icons.Default.Search, "Search", scheme.onSurfaceVariant) {
+        Tool(LineIcons.Search, "Search", scheme.onSurfaceVariant) {
             search = !search
             q = ""
         }
@@ -306,12 +315,13 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         )
                     }
                 },
+                modifier = Modifier.size(44.dp),
                 colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = scheme.callGreen,
-                    contentColor = scheme.onTertiary,
+                    containerColor = scheme.callButton,
+                    contentColor = if (scheme.callButton == scheme.tertiary) scheme.onTertiary else Color.White,
                 ),
             ) {
-                Icon(Icons.Default.Call, t("Call"), Modifier.size(22.dp))
+                Icon(LineIcons.Phone, t("Call"), Modifier.size(21.dp))
             }
     }
     HorizontalDivider(color = scheme.outlineVariant)
@@ -486,19 +496,24 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Tool(Icons.Default.Refresh, "Retry sending") { h.task { h.flush(a, only = row.slot) } }
-                Tool(Icons.Default.Close, "Cancel") { cancel = true }
+                Tool(LineIcons.RefreshCw, "Retry sending") { h.task { h.flush(a, only = row.slot) } }
+                Tool(LineIcons.X, "Cancel") { cancel = true }
             }
             if (cancel) Confirm(t("Cancel sending"), { cancel = false }) { h.discard(a, row) }
         }
+        var focused by remember(d) { mutableStateOf(false) }
+        val fieldColor =
+            if (scheme.surfaceContainer == Color(0xffedf2f8)) scheme.surface else scheme.surfaceContainer
+        val border = if (focused) scheme.onSoftAccent
+            else lerp(scheme.outlineVariant, scheme.onSurfaceVariant, .32f)
         if (d.loaded)
             Column(
                 Modifier.widthIn(max = 1000.dp).fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
+                    .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(scheme.surfaceContainer)
-                    .border(1.dp, scheme.outlineVariant, RoundedCornerShape(16.dp))
-                    .padding(5.dp),
+                    .background(fieldColor)
+                    .border(1.dp, border, RoundedCornerShape(16.dp))
+                    .padding(7.dp),
             ) {
             if (d.reply.isNotEmpty() || d.edit.isNotEmpty())
                 Row(
@@ -509,7 +524,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        if (d.edit.isNotEmpty()) Icons.Default.Edit else Icons.Default.Reply,
+                        if (d.edit.isNotEmpty()) LineIcons.Pencil else LineIcons.Reply,
                         null,
                         Modifier.size(18.dp),
                         tint = scheme.onSoftAccent,
@@ -528,7 +543,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         color = scheme.onSurface,
                         fontSize = s.metric("preview").sp,
                     )
-                    Tool(Icons.Default.Close, "Close") {
+                    Tool(LineIcons.X, "Close") {
                         if (d.edit.isNotEmpty()) d.finishEdit() else d.reply = ""
                         d.save()
                     }
@@ -564,7 +579,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                                     .background(Red, CircleShape)
                                     .size(24.dp),
                             ) {
-                                Icon(Icons.Default.Close, t("Remove"), Modifier.size(14.dp), tint = Color.White)
+                                Icon(LineIcons.X, t("Remove"), Modifier.size(14.dp), tint = Color.White)
                             }
                         }
                     }
@@ -577,7 +592,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                                     .background(Red, CircleShape)
                                     .size(28.dp),
                             ) {
-                                Icon(Icons.Default.Close, t("Remove"), tint = Color.White)
+                                Icon(LineIcons.X, t("Remove"), tint = Color.White)
                             }
                         }
                     }
@@ -628,14 +643,14 @@ fun Conversation(h: Hub, a: Account, id: String) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box {
-                    Tool(Icons.Default.Add, "Attach", scheme.onSurfaceVariant) {
+                    Tool(LineIcons.Paperclip, "Attach", scheme.onSurfaceVariant) {
                         if (shareGroups.isEmpty() && shareBots.isEmpty()) pick.launch(arrayOf("*/*"))
                         else plusMenu = true
                     }
                     DropdownMenu(plusMenu, { plusMenu = false }) {
                         if (shareGroups.isNotEmpty())
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Default.Group, null) },
+                                leadingIcon = { Icon(LineIcons.Users, null) },
                                 text = { Text(t("Group")) },
                                 onClick = {
                                     plusMenu = false
@@ -644,7 +659,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                             )
                         if (shareBots.isNotEmpty())
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Default.SmartToy, null) },
+                                leadingIcon = { Icon(LineIcons.Bot, null) },
                                 text = { Text(t("Bot")) },
                                 onClick = {
                                     plusMenu = false
@@ -652,7 +667,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                                 },
                             )
                         DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Default.AttachFile, null) },
+                            leadingIcon = { Icon(LineIcons.Paperclip, null) },
                             text = { Text(t("File")) },
                             onClick = {
                                 plusMenu = false
@@ -663,7 +678,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                 }
                 val rec = h.recorder
                 if (rec.recording) {
-                    Tool(Icons.Default.Delete, "Cancel", scheme.callRed) { rec.stop(true) }
+                    Tool(LineIcons.Trash2, "Cancel", scheme.callRed) { rec.stop(true) }
                     Column(Modifier.weight(1f)) {
                         Text(
                             duration(rec.elapsed) + (if (rec.fixed) " 🔒" else " ↑  ←"),
@@ -688,7 +703,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                     BasicTextField(
                         d.text,
                         d::change,
-                        Modifier.weight(1f).heightIn(min = 48.dp),
+                        Modifier.weight(1f).heightIn(min = 48.dp).onFocusChanged { focused = it.isFocused },
                         enabled = !d.busy,
                         textStyle = style,
                         maxLines = 5,
@@ -711,7 +726,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         },
                     )
                     IconButton({ emojiPicker = true }, enabled = !d.busy) {
-                        Icon(Icons.Default.Mood, t("Emoji"), tint = scheme.onSurfaceVariant)
+                        Icon(LineIcons.Smile, t("Emoji"), tint = scheme.onSurfaceVariant)
                     }
                 }
                 Box(
@@ -767,8 +782,9 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            if (empty) Icons.Outlined.Mic else Icons.Default.Send,
+                            if (empty) LineIcons.Mic else LineIcons.SendHorizontal,
                             t(if (empty) "Microphone" else "Send"),
+                            Modifier.size(22.dp),
                             tint = scheme.onSecondary,
                         )
                     }
@@ -871,14 +887,14 @@ private fun MessageStamp(
             }
             var show by remember { mutableStateOf(false) }
             Box {
-                Text(
-                    if (readers.isEmpty()) "–"
-                    else if (chat?.str("kind") == "group" && readers.size == others.size) "✓✓" else "✓",
-                    Modifier.clickable { show = !show },
-                    fontSize = font,
-                    color = MaterialTheme.colorScheme.onSoftAccent,
-                    lineHeight = 1.3.em,
-                    fontWeight = FontWeight.SemiBold,
+                val read = readers.isNotEmpty() &&
+                    (chat?.str("kind") != "group" || readers.size == others.size)
+                Icon(
+                    if (read) LineIcons.CheckCheck else LineIcons.Check,
+                    if (readers.isEmpty()) null else readers.joinToString { it.str("display_name") },
+                    Modifier.size((s.metric("time") + 3).dp)
+                        .clickable(enabled = readers.isNotEmpty()) { show = !show },
+                    tint = if (readers.isEmpty()) color else MaterialTheme.colorScheme.onSoftAccent,
                 )
                 DropdownMenu(show, { show = false }) {
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
@@ -964,7 +980,7 @@ internal fun Bubble(
                         Text(
                             author,
                             fontWeight = FontWeight.Bold,
-                            fontSize = s.metric("author").sp,
+                            fontSize = (s.metric("author") - .5f).sp,
                             lineHeight = 1.32.em,
                             color = if (mine) scheme.onSoftAccent else scheme.onBackground,
                             maxLines = 1,
@@ -1027,11 +1043,9 @@ internal fun Bubble(
                             val imageUrl = m.str("image_url")
                             val attachments = m.items("attachments")
                             val shares = m.items("shares")
-                            if (text.isNotBlank()) Formatted(h, text, background = background)
                             val hasAboveImage =
                                 m.optJSONObject("quote") != null ||
-                                    m.str("title").isNotBlank() ||
-                                    text.isNotBlank()
+                                    m.str("title").isNotBlank()
                             if (imageFile.isNotBlank()) {
                                 var poster by
                                     remember(a.key, imageFile) { mutableStateOf(a.cachedFile(h.app, imageFile)) }
@@ -1066,6 +1080,10 @@ internal fun Bubble(
                                     TextButton({ consent = true }) { Text(t("Load image"), color = foreground) }
                                 }
                             }
+                            if (text.isNotBlank()) {
+                                if (imageFile.isNotBlank() || imageUrl.isNotBlank()) Spacer(Modifier.height(6.dp))
+                                Formatted(h, text, background = background)
+                            }
                             for (f in attachments) Media(h, a, f, false)
                             for (card in shares) ShareCard(h, a, m.id, card)
                         }
@@ -1074,6 +1092,7 @@ internal fun Bubble(
                 Box(Modifier.offset { IntOffset(tapPos.x.roundToInt(), tapPos.y.roundToInt()) }) {
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem(
+                            leadingIcon = { Icon(LineIcons.Reply, null) },
                             text = { Text(t("Reply")) },
                             onClick = {
                                 menu = false
@@ -1083,6 +1102,7 @@ internal fun Bubble(
                         )
                         if (text.isNotBlank()) {
                             DropdownMenuItem(
+                                leadingIcon = { Icon(LineIcons.Copy, null) },
                                 text = { Text(t("Copy")) },
                                 onClick = {
                                     menu = false
@@ -1090,6 +1110,7 @@ internal fun Bubble(
                                 },
                             )
                             DropdownMenuItem(
+                                leadingIcon = { Icon(LineIcons.Text, null) },
                                 text = { Text(t("Select")) },
                                 onClick = {
                                     menu = false
@@ -1099,6 +1120,7 @@ internal fun Bubble(
                         }
                         if (editable)
                             DropdownMenuItem(
+                                leadingIcon = { Icon(LineIcons.Pencil, null) },
                                 text = { Text(t("Edit")) },
                                 onClick = {
                                     menu = false
@@ -1107,6 +1129,7 @@ internal fun Bubble(
                             )
                         if (mine)
                             DropdownMenuItem(
+                                leadingIcon = { Icon(LineIcons.Trash2, null) },
                                 text = { Text(t("Delete")) },
                                 onClick = {
                                     menu = false
@@ -1274,7 +1297,7 @@ fun Media(h: Hub, a: Account, f: Obj, local: Boolean) {
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(size, Modifier.padding(start = 8.dp), fontSize = s.metric("bytes").sp)
-                        Tool(Icons.Default.FileDownload, "Save") { save.launch(name) }
+                        Tool(LineIcons.ArrowDownToLine, "Save") { save.launch(name) }
                     }
                 }
         }
@@ -1294,7 +1317,7 @@ fun Media(h: Hub, a: Account, f: Obj, local: Boolean) {
                 horizontalArrangement = Arrangement.spacedBy(9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Default.InsertDriveFile, null, Modifier.size(24.dp), tint = foreground)
+                Icon(LineIcons.File, null, Modifier.size(24.dp), tint = foreground)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         name,
@@ -1310,7 +1333,7 @@ fun Media(h: Hub, a: Account, f: Obj, local: Boolean) {
                             .readableOn(MaterialTheme.colorScheme.tertiaryContainer, foreground),
                     )
                 }
-                if (!local) Tool(Icons.Default.FileDownload, "Save", foreground) { save.launch(name) }
+                if (!local) Tool(LineIcons.ArrowDownToLine, "Save", foreground) { save.launch(name) }
             }
         }
         if (local) fileRow()
@@ -1339,9 +1362,9 @@ fun Picture(model: Any, cacheKey: String? = null) {
     AsyncImage(
         request,
         null,
-        Modifier.width(288.dp)
+        Modifier.widthIn(max = 440.dp).fillMaxWidth()
             .heightIn(min = 80.dp, max = 320.dp)
-            .clip(RoundedCornerShape(15.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable { open = true },
     )
     if (open)
@@ -1371,7 +1394,7 @@ fun Picture(model: Any, cacheKey: String? = null) {
                     { open = false },
                     Modifier.align(Alignment.TopEnd).safeDrawingPadding(),
                 ) {
-                    Icon(Icons.Default.Close, t("Close"), tint = Color.White)
+                    Icon(LineIcons.X, t("Close"), tint = Color.White)
                 }
             }
         }

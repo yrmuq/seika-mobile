@@ -38,7 +38,7 @@ Hold Send | Record a voice note. Slide up to lock recording or left to cancel.
 Release Send | Attach the recording for review.
 Tap Send | Send the draft including its attachments.
 Pull down at the top of the chat list | Open or dismiss search. Use Back to clear and close it.
-Tap your name or avatar above the chat list | Switch accounts or add one.
+Tap your name or avatar above the chat list | Edit your profile, switch or add an account, open settings or sign out.
 Swipe the chat list | Switch between the available categories.
 Scroll toward older messages | History loads automatically near the top. Tap **Earlier messages** to retry if needed.
 Tap a section heading | Collapse or expand the section.
@@ -47,7 +47,6 @@ Hold a message | Open the context menu.
 Tap the speaker in a call | Adjust voice volume or choose an audio device.
 Tap the monitor with a speaker beside Stop or Hide | Adjust only that participant's screen audio from 0% to 200% for this call.
 Tap the About logo five times | Show or hide Dev settings.
-Tap your avatar | Switch or add an account.
 
 If a connection drops while editing and the message has since changed, review the latest text. Use **Retry sending** on that edit to apply it or cancel the pending edit to keep the current version.
 
@@ -77,7 +76,9 @@ See the [server configuration notes](https://github.com/yrmuq/seika-server/blob/
 
 Component | Upstream | License | Integration Details
 --- | --- | --- | ---
-Manrope | [googlefonts/manrope](https://github.com/googlefonts/manrope) | OFL-1.1 | Local typeface for chat and settings screens.
+Inter | [rsms/inter](https://github.com/rsms/inter) | OFL-1.1 | Bundled typeface for text and headings.
+Manrope | [googlefonts/manrope](https://github.com/googlefonts/manrope) | OFL-1.1 | Bundled typeface for the category selector.
+Lucide | [lucide-icons/lucide](https://github.com/lucide-icons/lucide) | ISC and MIT | Vector icons for navigation, messages, profiles and settings.
 AndroidX | [androidx/androidx](https://github.com/androidx/androidx) | Apache-2.0 | Compose, Room, WorkManager, Telecom, DataStore and biometrics
 Protocol Buffers | [protocolbuffers/protobuf](https://github.com/protocolbuffers/protobuf) | BSD-3-Clause | LiveKit data packets and serialization
 LiveKit Android | [livekit/client-sdk-android](https://github.com/livekit/client-sdk-android) | Apache-2.0 | Calls and media
