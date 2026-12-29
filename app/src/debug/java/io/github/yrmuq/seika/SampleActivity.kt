@@ -86,10 +86,12 @@ class SampleActivity : FragmentActivity() {
                         h.accounts = listOf(a)
                         h.active = a
                     }
-                    if (screen == "reference-call") {
+                    if (screen == "reference-call" || screen == "reference-stream") {
                         // Only the isolated debug hub is populated. No room, permissions or network.
                         h.calls.owner = a
                         h.calls.chat = "1"
+                        if (screen == "reference-stream")
+                            h.calls.shares = CallShares(listOf(ShareId("1", "reference")))
                         h.calls.started = java.time.Instant.now().minusSeconds(83)
                     }
                     prepared = true
@@ -109,7 +111,7 @@ class SampleActivity : FragmentActivity() {
                     when (screen) {
                         "reference-login" -> Login(h, m)
                         "reference-list" -> AppPages(h, a, m)
-                        "reference-call" -> CallPage(h)
+                        "reference-call", "reference-stream" -> CallPage(h)
                         "reference-chat", "header" -> Column { Conversation(h, a, "1") }
                         "reference-profile" -> Profile(h, a, h.chats.first { it.id == "1" }) { finish() }
                         "reference-appearance" -> Preferences(h, a, "Appearance") { finish() }

@@ -127,9 +127,28 @@ print((x1+x2)//2, (y1+y2)//2)
 TAP
 }
 
+read_call() {
+    echo "Checking call controls for $1"
+    sleep 1
+    adb shell uiautomator dump /sdcard/level.xml
+    adb exec-out cat /sdcard/level.xml > "$RUNNER_TEMP/level.xml"
+    grep -q 'Завершить звонок' "$RUNNER_TEMP/level.xml"
+    grep -Fq "text=\"$1\"" "$RUNNER_TEMP/level.xml"
+}
+
+drag_volume() {
+    python3 - "$RUNNER_TEMP/level.xml" "$1" <<'DRAG' | xargs -r adb shell input swipe
+import re, sys, xml.etree.ElementTree as ET
+slider, = (n for n in ET.parse(sys.argv[1]).iter("node") if n.get("class") == "android.widget.SeekBar")
+x1, y1, x2, y2 = map(int, re.findall(r"\d+", slider.get("bounds")))
+y = (y1+y2)//2
+print((x1+x2)//2, y, x1 if sys.argv[2] == "min" else x2, y, 400)
+DRAG
+}
+
 for theme in light dark rose-white rose-black; do
     screens=(list chat)
-    if [[ $theme == dark ]]; then screens+=(call); fi
+    if [[ $theme == dark ]]; then screens+=(call stream); fi
     if [[ $theme == light ]]; then screens+=(profile settings appearance login); fi
     for screen in "${screens[@]}"; do
         name="reference-$screen-$theme"
@@ -148,6 +167,7 @@ required = {
     "list": ["Алексей Волков", "Все", "Группы", "Люди", "Боты", "Студия 12", "Лиза Миронова"],
     "chat": ["Лиза Миронова", "Красота! Поедем пораньше?", "Давай в восемь у метро?", "Отправить"],
     "call": ["Лиза Миронова", "Громкость собеседника", "Другие действия", "Завершить звонок"],
+    "stream": ["Лиза Миронова", "Громкость собеседника", "Громкость трансляции", "Скрыть", "Завершить звонок"],
     "profile": ["Профиль", "Лиза Миронова", "@liza"],
     "settings": ["Настройки", "Алексей Волков", "Оформление", "Безопасность"],
     "appearance": ["Оформление", "Rose White", "Rose Black", "Material You"],
@@ -161,12 +181,28 @@ if sys.argv[2] == "chat":
 VERIFY
         if [[ $screen == call ]]; then
             tap_label "$RUNNER_TEMP/$name.xml" "Громкость собеседника"
-            sleep 1
-            adb shell uiautomator dump /sdcard/level.xml
-            adb exec-out cat /sdcard/level.xml > "$RUNNER_TEMP/level.xml"
-            grep -q '100%' "$RUNNER_TEMP/level.xml"
-            grep -q 'Завершить звонок' "$RUNNER_TEMP/level.xml"
+            read_call "100%"
             adb exec-out screencap -p > login-reference-volume-dark.png
+        elif [[ $screen == stream ]]; then
+            level="$RUNNER_TEMP/level.xml"
+            tap_label "$RUNNER_TEMP/$name.xml" "Громкость собеседника"
+            read_call "100%"
+            drag_volume min
+            read_call "0%"
+            tap_label "$level" "Громкость трансляции"
+            read_call "100%"
+            drag_volume max
+            read_call "200%"
+            adb exec-out screencap -p > login-reference-stream-volume-dark.png
+            tap_label "$level" "Скрыть"
+            read_call "Вернуть трансляцию"
+            if grep -Eq 'Громкость трансляции|android.widget.SeekBar' "$level"; then exit 1; fi
+            tap_label "$level" "Вернуть трансляцию"
+            read_call "Скрыть"
+            tap_label "$level" "Громкость трансляции"
+            read_call "200%"
+            tap_label "$level" "Громкость собеседника"
+            read_call "0%"
         fi
         if [[ $screen == list && ( $theme == light || $theme == dark ) ]]; then
             tap_label "$RUNNER_TEMP/$name.xml" "Алексей Волков"

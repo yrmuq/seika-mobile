@@ -9,6 +9,48 @@ import org.junit.Test
 
 class ClientTest {
     @Test
+    fun streamChoiceSurvivesReorderingAndOtherPeopleLeaving() {
+        val a = ShareId("a", "1")
+        val b = ShareId("b", "2")
+        val c = ShareId("c", "3")
+        val selected = CallShares(listOf(a, b, c)).next()
+        assertEquals(b, selected.current)
+        assertEquals(b, selected.update(listOf(c, a, b)).current)
+        val remaining = selected.update(listOf(b, c))
+        assertEquals(b, remaining.current)
+        assertEquals(c, remaining.next().current)
+        assertEquals(b, remaining.next().next().current)
+        assertEquals(c, remaining.update(listOf(c)).current)
+        assertNull(remaining.update(emptyList()).current)
+    }
+
+    @Test
+    fun hideOnlyAppliesToOnePublicationEvenIfTheSenderRestartsImmediately() {
+        val old = ShareId("a", "first")
+        val fresh = ShareId("a", "second")
+        val hidden = CallShares(listOf(old)).hide(old)
+        assertNull(hidden.update(listOf(old)).current)
+        assertEquals(old, hidden.resume().current)
+        val restarted = hidden.update(listOf(fresh))
+        assertEquals(fresh, restarted.current)
+        assertTrue(restarted.hidden.isEmpty())
+        assertEquals(restarted, restarted.hide(old))
+        assertTrue(hidden.update(emptyList()).hidden.isEmpty())
+    }
+
+    @Test
+    fun resumingOtherSharesKeepsTheCurrentSpeakerSelected() {
+        val a = ShareId("a", "1")
+        val b = ShareId("b", "2")
+        val hidden = CallShares(listOf(a, b)).hide(a)
+        assertEquals(listOf(b), hidden.visible)
+        assertEquals(b, hidden.current)
+        assertEquals(b, hidden.resume().current)
+        assertEquals(a, hidden.resume().next().current)
+        assertEquals(hidden, hidden.hide(a))
+    }
+
+    @Test
     fun voiceAndScreenVolumesAreIndependent() {
         for (voice in listOf(0f, 1f, 2f)) {
             for (stream in listOf(0f, 1f, 2f)) {

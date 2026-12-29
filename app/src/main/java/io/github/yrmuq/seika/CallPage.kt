@@ -106,7 +106,10 @@ fun LiveVideo(r: Room, track: VideoTrack) {
     }
 }
 
-private enum class Level { Voice, Stream }
+private sealed interface Level {
+    data object Voice : Level
+    data class Stream(val id: ShareId) : Level
+}
 
 @Composable
 private fun VolumePanel(label: String, value: Float, change: (Float) -> Unit) {
@@ -221,29 +224,21 @@ fun CallPage(h: Hub) {
             if (it.resultCode == -1 && c.room === r) c.share(it.data)
         }
     var route by remember { mutableStateOf(false) }
-    var more by remember { mutableStateOf(false) }
+    val share = c.shares.current
+    var more by remember(c.call, share) { mutableStateOf(false) }
     var level by remember(c.call) { mutableStateOf<Level?>(null) }
     var volume by remember { mutableStateOf("") }
-    var index by remember { mutableIntStateOf(0) }
     var absent by remember { mutableStateOf(false) }
     fun elapsed() = Duration.between(c.started, Instant.now()).seconds.coerceAtLeast(0).toInt()
     var seconds by remember(c.started) { mutableIntStateOf(elapsed()) }
     val last = c.lastRing
     val list = c.participants
     c.revision
-    val streams = list.filter {
-        it.identity?.value != a.uid && it.getTrackPublication(Track.Source.SCREEN_SHARE) != null
-    }
-    val screens = streams.filter { it.identity?.value !in c.hidden }
-    val focus = screens.getOrNull(index) ?: screens.firstOrNull()
+    val focus = share?.let { id -> list.firstOrNull { it.shareId() == id } }
     val screen = focus?.getTrackPublication(Track.Source.SCREEN_SHARE)?.track as? VideoTrack
-    val remote = focus?.identity?.value
-    val hasHidden = streams.any { it.identity?.value in c.hidden }
-    fun resume() {
-        c.hidden.clear()
-        c.subscribe()
-    }
-    LaunchedEffect(remote) { if (remote == null && level == Level.Stream) level = null }
+    val hasHidden = c.shares.hidden.isNotEmpty()
+    val target = level as? Level.Stream
+    if (target != null && target.id != share) SideEffect { level = null }
     val missing =
         chat?.items("members").orEmpty().filter {
             it.str("user_id") != a.uid && list.none { p -> p.identity?.value == it.str("user_id") }
@@ -307,9 +302,9 @@ fun CallPage(h: Hub) {
                     Modifier.align(Alignment.TopEnd).padding(9.dp)
                         .background(Color.Black.copy(alpha = .62f), RoundedCornerShape(24.dp))
                 ) {
-                    if (screens.size > 1)
+                    if (c.shares.visible.size > 1)
                         Tool(Icons.Default.SwapHoriz, "Switch", Color.White) {
-                            index = (index + 1) % screens.size
+                            c.shares = c.shares.next()
                         }
                 }
             }
@@ -440,62 +435,64 @@ fun CallPage(h: Hub) {
                 }
             if (hasHidden) ActionRow("Resume viewing", LineIcons.Eye, sheet = true) {
                 more = false
-                resume()
+                c.resumeShares()
             }
-            if (remote != null && compact) ActionRow("Hide", LineIcons.EyeOff, sheet = true) {
+            if (share != null && compact) ActionRow("Hide", LineIcons.EyeOff, sheet = true) {
                 more = false
-                c.stopRemote(remote, false)
+                c.hideShare(share)
             }
-            if (!group && remote != null) ActionRow("Stop remote stream", Icons.AutoMirrored.Filled.StopScreenShare,
+            if (!group && share != null) ActionRow("Stop remote stream", Icons.AutoMirrored.Filled.StopScreenShare,
                 sheet = true, danger = true) {
                 more = false
-                c.stopRemote(remote, true)
+                c.stopRemote(share)
             }
         }
         Column(Modifier.widthIn(max = 412.dp).fillMaxWidth()
             .padding(horizontal = 10.dp).padding(bottom = if (compact) 4.dp else 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 12.dp)) {
-            if (remote != null && !compact) {
+            if (share != null && !compact) {
                 Row(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(22.dp))
                     .padding(horizontal = 15.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                     Icon(LineIcons.Monitor, null, Modifier.size(22.dp), tint = scheme.onSoftAccent)
                     Column(Modifier.weight(1f)) {
                         Text(t("Stream"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                        val sender = chat?.items("members")?.firstOrNull { it.str("user_id") == remote }
-                        Text(sender?.str("display_name") ?: focus.name.orEmpty(), color = scheme.onSurfaceVariant,
+                        val sender = chat?.items("members")?.firstOrNull { it.str("user_id") == share.sender }
+                        Text(sender?.str("display_name") ?: focus?.name.orEmpty(), color = scheme.onSurfaceVariant,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
                     }
-                    TextButton({ c.stopRemote(remote, false) }) {
+                    TextButton({ c.hideShare(share) }) {
                         Text(t("Hide"), color = scheme.onSoftAccent)
                     }
                 }
             } else if (hasHidden && !compact) {
-                TextButton(::resume) { Text(t("Resume viewing")) }
+                TextButton(c::resumeShares) { Text(t("Resume viewing")) }
             }
             val panel: @Composable () -> Unit = {
-                if (level == Level.Stream && remote != null) {
-                    VolumePanel(t("Stream volume"), c.streamVolumes[remote] ?: 1f) { c.streamVolume(remote, it) }
+                if (target != null && target.id == share) key(target.id) {
+                    VolumePanel(t("Stream volume"), c.streamVolumes[target.id.sender] ?: 1f) {
+                        c.streamVolume(target.id, it)
+                    }
                 } else if (level == Level.Voice) VolumePanel(t("Voice volume"), c.output, c::volume)
             }
             if (compact && level != null) TouchSheet(t("Volume"), { level = null }) { panel() }
             else panel()
-            CallDock(h, remote, level, camera, { level = if (it == level) null else it }, { more = true })
+            CallDock(h, share, level, camera, { level = if (it == level) null else it }, { more = true })
         }
     }
 }
 
 @Composable
 private fun CallDock(
-    h: Hub, remote: String?, level: Level?, camera: (() -> Unit) -> Unit,
+    h: Hub, share: ShareId?, level: Level?, camera: (() -> Unit) -> Unit,
     select: (Level) -> Unit, more: () -> Unit,
 ) {
     val c = h.calls
     val scheme = MaterialTheme.colorScheme
     val cameraAvailable = LocalContext.current.packageManager.hasSystemFeature("android.hardware.camera.any")
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val count = 4 + (if (cameraAvailable) 1 else 0) + (if (remote != null) 1 else 0)
+        val count = 4 + (if (cameraAvailable) 1 else 0) + (if (share != null) 1 else 0)
         val width = (maxWidth - 10.dp - 48.dp * (count - 1)).coerceIn(48.dp, 60.dp)
         val shape = if (maxWidth >= 48.dp * count + 10.dp) CircleShape else RoundedCornerShape(26.dp)
         FlowRow(Modifier.fillMaxWidth().background(scheme.surfaceContainer, shape)
@@ -510,16 +507,16 @@ private fun CallDock(
                     "Camera", selected = c.camera) { camera { c.cam(!c.camera) } }
             CallAction(if (c.output == 0f) LineIcons.VolumeX else LineIcons.Volume2, "Voice volume",
                 selected = level == Level.Voice) { select(Level.Voice) }
-            if (remote != null) {
-                val selected = level == Level.Stream
-                IconButton({ select(Level.Stream) }, Modifier.size(48.dp),
+            if (share != null) {
+                val selected = level == Level.Stream(share)
+                IconButton({ select(Level.Stream(share)) }, Modifier.size(48.dp),
                     colors = IconButtonDefaults.iconButtonColors(
                         containerColor = if (selected) scheme.secondary else Color.Transparent,
                         contentColor = if (selected) scheme.onSecondary else scheme.onSurface,
                     )) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(LineIcons.Monitor, t("Stream volume"), Modifier.size(26.dp))
-                        Icon(if (c.streamVolumes[remote] == 0f) LineIcons.VolumeX else LineIcons.Volume2,
+                        Icon(if (c.streamVolumes[share.sender] == 0f) LineIcons.VolumeX else LineIcons.Volume2,
                             null, Modifier.offset(y = (-2).dp).size(12.dp))
                     }
                 }

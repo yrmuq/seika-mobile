@@ -22,6 +22,36 @@ import kotlinx.coroutines.sync.*
 fun receiveVideo(foreground: Boolean, pip: Boolean, locked: Boolean) =
     !locked && (foreground || pip)
 
+// A publication survives temporary track detachment, but a new broadcast gets its own sid.
+internal data class ShareId(val sender: String, val sid: String)
+
+internal fun Participant.shareId(): ShareId? {
+    val sender = identity?.value ?: return null
+    val publication = getTrackPublication(Track.Source.SCREEN_SHARE) ?: return null
+    return ShareId(sender, publication.sid)
+}
+
+internal data class CallShares(
+    private val available: List<ShareId> = emptyList(),
+    val hidden: Set<ShareId> = emptySet(),
+    private val selected: ShareId? = null,
+) {
+    val visible = available.filterNot { it in hidden }
+    val current = selected?.takeIf { it in visible } ?: visible.firstOrNull()
+
+    fun update(shares: List<ShareId>) =
+        if (shares == available) this else CallShares(shares, hidden.intersect(shares.toSet()), current)
+
+    fun next(): CallShares {
+        if (visible.size < 2) return this
+        return copy(selected = visible[(visible.indexOf(current) + 1) % visible.size])
+    }
+
+    fun hide(id: ShareId) = if (id == current) copy(hidden = hidden + id) else this
+
+    fun resume() = copy(hidden = emptySet(), selected = current)
+}
+
 @SuppressLint("MissingPermission")
 class Calls(val hub: Hub) {
     private val app = hub.app
@@ -52,7 +82,7 @@ class Calls(val hub: Hub) {
     private var phone: Job? = null
     private var heartbeat: Job? = null
     private var screenAudio: Job? = null
-    private val players = mutableMapOf<String, StreamPlayer>()
+    private val players = mutableMapOf<ShareId, StreamPlayer>()
     val streamVolumes = mutableStateMapOf<String, Float>()
     val dsp = Processor()
     var started by mutableStateOf(java.time.Instant.now())
@@ -75,18 +105,17 @@ class Calls(val hub: Hub) {
         if (changed) announce()
     }
 
-    private fun streamVisible(id: String) =
-        receiveVideo(foreground, pip, blocked) && id !in hidden
+    private fun streamVisible(id: ShareId?) =
+        id != null && receiveVideo(foreground, pip, blocked) && id in shares.visible
 
     private fun receiveStream(event: RoomEvent.DataReceived) {
         val sender = event.participant ?: return
-        val id = sender.identity?.value ?: return
+        val id = sender.shareId() ?: return
         if (event.encryptionType != LivekitModels.Encryption.Type.GCM ||
-            event.participantIdentity != id || event.data.size !in 1..1275 ||
-            !streamVisible(id) || sender.getTrackPublication(Track.Source.SCREEN_SHARE) == null ||
-            sender.getTrackPublication(Track.Source.SCREEN_SHARE_AUDIO) != null
+            event.participantIdentity != id.sender || event.data.size !in 1..1275 ||
+            !streamVisible(id) || sender.getTrackPublication(Track.Source.SCREEN_SHARE_AUDIO) != null
         ) return
-        players.getOrPut(id) { StreamPlayer(hub, streamVolumes[id] ?: 1f) }.offer(event.data)
+        players.getOrPut(id) { StreamPlayer(hub, streamVolumes[id.sender] ?: 1f) }.offer(event.data)
     }
 
     private fun receive(event: RoomEvent.DataReceived) {
@@ -110,7 +139,7 @@ class Calls(val hub: Hub) {
     }
 
     val volumes = mutableStateMapOf<String, Float>()
-    val hidden = mutableStateListOf<String>()
+    internal var shares by mutableStateOf(CallShares())
     private val telecom by lazy {
         CallsManager(app).apply { registerAppWithTelecom(CallsManager.CAPABILITY_BASELINE) }
     }
@@ -275,7 +304,9 @@ class Calls(val hub: Hub) {
 
     private fun update() {
         val r = room ?: return
-        participants = r.remoteParticipants.values.toList() + r.localParticipant
+        val remote = r.remoteParticipants.values.toList()
+        participants = remote + r.localParticipant
+        shares = shares.update(remote.mapNotNull { it.shareId() })
         revision++
     }
 
@@ -286,8 +317,9 @@ class Calls(val hub: Hub) {
         mic?.setAudioBufferCallback(dsp)
     }
 
-    fun streamVolume(uid: String, level: Float) {
-        streamVolumes[uid] = level.coerceIn(0f, 2f)
+    internal fun streamVolume(id: ShareId, level: Float) {
+        if (id != shares.current) return
+        streamVolumes[id.sender] = level.coerceIn(0f, 2f)
         subscribe()
     }
 
@@ -296,12 +328,12 @@ class Calls(val hub: Hub) {
     fun subscribe() {
         val visible = receiveVideo(foreground, pip, blocked)
         val participants = room?.remoteParticipants?.values.orEmpty()
-        players.keys.toList().forEach { uid ->
-            val sender = participants.find { it.identity?.value == uid }
-            if (!streamVisible(uid) || sender?.getTrackPublication(Track.Source.SCREEN_SHARE) == null ||
+        players.keys.toList().forEach { id ->
+            val sender = participants.find { it.identity?.value == id.sender }
+            if (!streamVisible(id) || sender?.shareId() != id ||
                 sender.getTrackPublication(Track.Source.SCREEN_SHARE_AUDIO) != null
-            ) players.remove(uid)?.stop()
-            else players[uid]?.gain = streamVolumes[uid] ?: 1f
+            ) players.remove(id)?.stop()
+            else players[id]?.gain = streamVolumes[id.sender] ?: 1f
         }
         participants.forEach { p ->
             val uid = p.identity?.value.orEmpty()
@@ -309,7 +341,7 @@ class Calls(val hub: Hub) {
                 val wanted =
                     when (pub.source) {
                         Track.Source.SCREEN_SHARE,
-                        Track.Source.SCREEN_SHARE_AUDIO -> streamVisible(uid)
+                        Track.Source.SCREEN_SHARE_AUDIO -> streamVisible(p.shareId())
                         Track.Source.CAMERA -> visible
                         else -> true
                     }
@@ -462,11 +494,22 @@ class Calls(val hub: Hub) {
         }
     }
 
-    fun stopRemote(uid: String, direct: Boolean) = hub.task {
-        if (direct) owner?.post("chats/$chat/call/stop-screen/$uid?call=$call")
-        else {
-            if (!hidden.remove(uid)) hidden.add(uid)
-            subscribe()
+    internal fun hideShare(id: ShareId) {
+        shares = shares.hide(id)
+        subscribe()
+    }
+
+    fun resumeShares() {
+        shares = shares.resume()
+        subscribe()
+    }
+
+    internal fun stopRemote(id: ShareId) {
+        val account = owner ?: return
+        val expected = connection
+        val path = "chats/$chat/call/stop-screen/${id.sender}?call=$call"
+        hub.task {
+            if (connection == expected && shares.current == id) account.post(path)
         }
     }
 
@@ -514,7 +557,7 @@ class Calls(val hub: Hub) {
         output = 1f
         volumes.clear()
         streamVolumes.clear()
-        hidden.clear()
+        shares = CallShares()
         camera = false
         micReady = false
         micState = MicState()
