@@ -19,8 +19,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -147,22 +145,9 @@ class Main : FragmentActivity() {
                                 h.locked -> Unlock(h)
                                 else ->
                                     Column(Modifier.fillMaxSize()) {
-                                        if (c.owner != null)
-                                            Button(
-                                                { c.minimized = false },
-                                                Modifier.padding(12.dp, 6.dp)
-                                                    .fillMaxWidth()
-                                                    .heightIn(min = 50.dp),
-                                                shape = MaterialTheme.shapes.large,
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = scheme.softAccent,
-                                                    contentColor = scheme.onSoftAccent,
-                                                ),
-                                            ) {
-                                                Icon(Icons.Default.Call, null, Modifier.size(20.dp))
-                                                Spacer(Modifier.width(10.dp))
-                                                Text(t("Back to call"))
-                                            }
+                                        val inCallChat = a === c.owner && c.chat == h.selected && h.chat != null &&
+                                            !model.adding && !model.settings && !model.find
+                                        if (c.owner != null && !inCallChat) ReturnToCall(h, a)
                                         if (a == null) Login(h, model)
                                         else key(a.key) { AppPages(h, a, model) }
                                     }
@@ -421,7 +406,6 @@ private fun LoginField(
 
 @Composable
 fun Login(h: Hub, m: MobileModel) {
-    BackHandler(enabled = m.adding) { m.adding = false }
     var host by remember { mutableStateOf(h.active?.server ?: "https://") }
     var user by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -433,32 +417,62 @@ fun Login(h: Hub, m: MobileModel) {
     var busy by remember { mutableStateOf(false) }
     val request = rememberLauncherForActivityResult(RequestPermission()) {}
     val step = challenge
+    val adding = h.active != null
+    val scheme = MaterialTheme.colorScheme
+    fun back() {
+        when {
+            step != null -> { challenge = null; code = "" }
+            register -> { register = false; gender = "" }
+            else -> m.adding = false
+        }
+    }
+    BackHandler(enabled = adding || step != null || register) { back() }
     Column(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).elasticScroll().padding(22.dp),
+        Modifier.fillMaxSize().background(if (adding) scheme.surfaceContainerLow else scheme.surface)
+            .elasticScroll().padding(if (adding) 14.dp else 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = if (adding) Arrangement.Top else Arrangement.Center,
     ) {
+        if (adding) Row(Modifier.widthIn(max = 420.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Tool(LineIcons.ArrowLeft, "Back", action = ::back)
+            Text(t("Add account"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        }
         Column(
             Modifier.widthIn(max = 420.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(15.dp),
-            horizontalAlignment = Alignment.Start,
+            horizontalAlignment = if (adding) Alignment.CenterHorizontally else Alignment.Start,
         ) {
             Image(
                 androidx.compose.ui.res.painterResource(R.drawable.seika),
                 h.app.applicationInfo.loadLabel(h.app.packageManager).toString(),
-                Modifier.size(50.dp),
+                Modifier.size(if (adding) 94.dp else 50.dp),
             )
             Text(
                 t(when {
                     step != null -> "Verification"
-                    register -> "Registration"
+                    register -> if (adding) "Create account" else "Registration"
                     else -> "Sign in to Seika"
                 }),
                 fontSize = 25.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Start,
             )
-            if (step == null) {
+            if (adding && step == null) {
+                Panel {
+                    ProfileField("Server", host, KeyboardType.Uri) { host = it }
+                    Rule()
+                    ProfileField("User name", user) { user = it }
+                    Rule()
+                    ProfileField("Password", password, KeyboardType.Password) { password = it }
+                    if (register) {
+                        Rule()
+                        Choice("Gender", gender, genderOptions, "Select gender") { gender = it }
+                        Rule()
+                        ProfileField("Invite code", invite) { invite = it }
+                    }
+                }
+                LocalNetworkAccess(h, enabled = !busy)
+            } else if (step == null) {
                 LoginField(host, "Server", LineIcons.Server, KeyboardType.Uri) { host = it }
                 LocalNetworkAccess(h, enabled = !busy)
                 LoginField(user, "User name", LineIcons.UserRound) { user = it }
@@ -513,7 +527,7 @@ fun Login(h: Hub, m: MobileModel) {
                     }
                 },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 49.dp),
-                shape = MaterialTheme.shapes.small,
+                shape = if (adding) CircleShape else MaterialTheme.shapes.small,
                 enabled = !busy && (step != null || !register || gender in genderOptions),
             ) {
                 Text(if (register && step == null) t("Register") else t("Sign in"), fontSize = 15.sp)
@@ -529,8 +543,8 @@ fun Login(h: Hub, m: MobileModel) {
                 ) {
                     Text(if (register) t("Sign in") else t("Create account"), fontSize = 15.sp)
                 }
-            if (step != null || h.active != null)
-                TextButton({ if (step != null) challenge = null else m.adding = false }) {
+            if (step != null && !adding)
+                TextButton(::back) {
                     Text(t("Back"))
                 }
         }
@@ -544,12 +558,10 @@ fun SlidingPages(route: String, content: @Composable (String) -> Unit) {
         Modifier.fillMaxSize(),
         transitionSpec = {
             val returning = targetState.isEmpty()
-            val left = if (returning) initialState == "add" else targetState == "add"
-            val dir = if (left) -1 else 1
             val enter =
-                slideInHorizontally(tween(205)) { if (returning) -dir * it / 4 else dir * it }
+                slideInHorizontally(tween(205)) { if (returning) -it / 4 else it }
             val exit =
-                slideOutHorizontally(tween(205)) { if (returning) dir * it else -dir * it / 4 }
+                slideOutHorizontally(tween(205)) { if (returning) it else -it / 4 }
             (enter togetherWith exit).apply { targetContentZIndex = if (returning) -1f else 1f }
         },
         label = "page",
@@ -567,7 +579,6 @@ fun AppPages(h: Hub, a: Account, m: MobileModel) {
         when {
             m.adding -> "add"
             m.settings -> "preferences"
-            m.find -> "create"
             else -> h.selected
         }
     SlidingPages(destination) { page ->
@@ -575,7 +586,6 @@ fun AppPages(h: Hub, a: Account, m: MobileModel) {
             when (page) {
                 "add" -> Login(h, m)
                 "preferences" -> Preferences(h, a) { m.settings = false }
-                "create" -> Directory(h, a) { m.find = false }
                 "" -> holder.SaveableStateProvider("home") { Home(h, a, m) }
                 else -> CalendarDay { Conversation(h, a, page) }
             }

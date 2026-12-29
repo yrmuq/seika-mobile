@@ -30,7 +30,7 @@ internal fun needsLocalAccess(ctx: Context) =
             PackageManager.PERMISSION_GRANTED
 
 @Composable
-internal fun LocalNetworkAccess(h: Hub, enabled: Boolean = true) {
+internal fun LocalNetworkAccess(h: Hub, enabled: Boolean = true, preference: Boolean = false) {
     if (Build.VERSION.SDK_INT < 37) return
     val ctx = LocalContext.current
     var needed by remember { mutableStateOf(needsLocalAccess(ctx)) }
@@ -48,6 +48,21 @@ internal fun LocalNetworkAccess(h: Hub, enabled: Boolean = true) {
     }
     LaunchedEffect(h.visible) { if (h.visible) refresh() }
 
+    fun manage() {
+        if (needed && !denied) request.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        else ctx.startActivity(Intent(ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", ctx.packageName, null)))
+    }
+    if (preference) {
+        Rule()
+        val label = when {
+            !needed -> "Local network access allowed"
+            denied -> "Manage app permissions"
+            else -> "Allow local network access"
+        }
+        ActionRow(label, Icons.Outlined.Wifi, click = ::manage)
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxWidth().background(scheme.softAccent, MaterialTheme.shapes.medium)
@@ -63,13 +78,7 @@ internal fun LocalNetworkAccess(h: Hub, enabled: Boolean = true) {
             )
         }
         TextButton(
-            onClick = {
-                if (needed && !denied) request.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
-                else ctx.startActivity(
-                    Intent(ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.fromParts("package", ctx.packageName, null))
-                )
-            },
+            onClick = ::manage,
             enabled = enabled,
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.textButtonColors(contentColor = scheme.onSoftAccent),

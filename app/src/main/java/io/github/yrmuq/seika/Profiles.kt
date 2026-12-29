@@ -10,6 +10,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.*
@@ -39,7 +40,23 @@ fun AvatarPicker(h: Hub, a: Account, route: String) {
                     h.reload()
                 }
         }
-    OutlinedButton({ pick.launch("image/*") }) { Text(t("Change avatar")) }
+    if (route == "users/me") {
+        val scheme = MaterialTheme.colorScheme
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Column(Modifier.clip(MaterialTheme.shapes.large).clickable { pick.launch("image/*") }
+                .padding(12.dp, 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box {
+                    Avatar(a, a.user, a.user.str("display_name"), h.config.metric("profile_avatar"))
+                    Icon(androidx.compose.material.icons.Icons.Default.PhotoCamera, null,
+                        Modifier.align(Alignment.BottomEnd).size(34.dp).background(scheme.secondary, CircleShape)
+                            .border(3.dp, scheme.surfaceContainerLow, CircleShape).padding(8.dp),
+                        tint = scheme.onSecondary)
+                }
+                Text(t("Change avatar"), fontSize = 14.sp, color = scheme.onSoftAccent)
+            }
+        }
+    } else OutlinedButton({ pick.launch("image/*") }) { Text(t("Change avatar")) }
 }
 
 @Composable

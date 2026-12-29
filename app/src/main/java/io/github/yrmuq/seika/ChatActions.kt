@@ -31,10 +31,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.Instant
@@ -89,18 +89,11 @@ internal fun SegmentedPill(
         else -> scheme.outlineVariant
     }
     val pill = scheme.secondary
-    val weights = remember(labels) {
-        labels.map { when (it) {
-            "Groups" -> 1.30f
-            "People" -> 1.15f
-            else -> 1f
-        } }
-    }
-    val count = weights.size
+    val count = labels.size
     if (count == 0) return
     val tabSize = s.metric("tab")
     val font = if (tabSize == 14 && labels.first() == "All")
-        if (LocalConfiguration.current.screenWidthDp <= 350) 13.5.sp else 14.5.sp
+        if (LocalConfiguration.current.screenWidthDp <= 362) 13.sp else 14.sp
     else tabSize.sp
     Box(
         modifier
@@ -108,38 +101,27 @@ internal fun SegmentedPill(
             .clip(CircleShape)
             .background(surface)
             .border(1.dp, edge, CircleShape)
-            .padding(4.dp)
+            .padding(horizontal = 4.dp)
     ) {
         Box(
-            Modifier.matchParentSize().drawBehind {
-                val unit = (size.width - (count - 1) * 1.dp.toPx()) / weights.sum()
+            Modifier.matchParentSize().padding(vertical = 5.dp).drawBehind {
+                val width = size.width / count
                 val x = position.coerceIn(0f, (count - 1).toFloat())
-                val index = x.toInt()
-                val progress = x - index
-                val next = weights.getOrElse(index + 1) { weights[index] }
-                val width = unit * (weights[index] + (next - weights[index]) * progress)
-                var left = progress * (weights[index] * unit + 1.dp.toPx())
-                for (i in 0 until index) left += weights[i] * unit + 1.dp.toPx()
-                drawRoundRect(
-                    pill,
-                    Offset(left, 0f),
-                    Size(width, size.height),
-                    CornerRadius(size.height / 2),
-                )
+                val page = if (layoutDirection == LayoutDirection.Rtl) count - 1 - x else x
+                drawRoundRect(pill, Offset(page * width, 0f), Size(width, size.height), CornerRadius(size.height / 2))
             }
         )
         Row(
             Modifier.fillMaxWidth().selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(1.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             labels.forEachIndexed { i, label ->
                 val active = selected == i
                 Text(
                     t(label),
-                    Modifier.weight(weights[i])
+                    Modifier.weight(1f)
                         .selectable(active, role = Role.Tab) { onSelect(i) }
-                        .heightIn(min = (s.metric("tabs_height") - 8).dp)
+                        .heightIn(min = s.metric("tabs_height").coerceAtLeast(48).dp)
                         .wrapContentHeight(Alignment.CenterVertically),
                     fontSize = font,
                     fontFamily = manrope,
@@ -183,7 +165,7 @@ internal fun SearchPill(
         change,
         modifier
             .fillMaxWidth()
-            .height((s.metric("tabs_height") - if (chatSearch) 3 else 0).dp)
+            .height(s.metric("tabs_height").coerceAtLeast(48).dp)
             .clip(shape)
             .background(background)
             .then(if (focused) Modifier.border(1.dp, scheme.primary, shape) else Modifier)
@@ -351,6 +333,8 @@ internal fun ShareCard(h: Hub, a: Account, messageId: String, card: Obj) {
     }
 }
 
+internal val muteOptions = listOf("1 hour" to 3600, "8 hours" to 28800, "1 day" to 86400, "Forever" to -1)
+
 @Composable
 internal fun RowScope.SelectionBar(
     h: Hub,
@@ -382,14 +366,13 @@ internal fun RowScope.SelectionBar(
     Box(Modifier.weight(1f)) { Heading(selected.size.toString()) }
     Box {
         Tool(
-            if (allMuted) LineIcons.Volume2 else LineIcons.VolumeX,
+            if (allMuted) LineIcons.Bell else LineIcons.BellOff,
             if (allMuted) "Enable notifications" else "Mute notifications",
         ) {
             if (allMuted) apply("mute") else menu = true
         }
-        DropdownMenu(menu, { menu = false }) {
-            for ((label, seconds) in
-                listOf("1 hour" to 3600, "8 hours" to 28800, "1 day" to 86400, "Forever" to -1)) {
+        TouchMenu(menu, { menu = false }) {
+            for ((label, seconds) in muteOptions) {
                 DropdownMenuItem(text = { Text(t(label)) }, onClick = { apply("mute", seconds) })
             }
         }

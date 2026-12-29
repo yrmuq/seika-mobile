@@ -45,6 +45,28 @@ class TimelineTest {
     }
 
     @Test
+    fun manualPaletteAcceptsOnlyOpaqueRgbAndPreservesLeadingZeros() {
+        assertEquals(0xff0055aa.toInt(), parseHexColor("#0055aA"))
+        assertEquals(0xff764543.toInt(), parseHexColor("764543"))
+        for (invalid in listOf("", "#fff", "#00000000", "#12345g", "-00001", " #abc123", "##112233"))
+            assertNull(parseHexColor(invalid))
+    }
+
+    @Test
+    fun fixedThemesKeepBubbleAndPhoneColorsIndependentOfTheSystem() {
+        for (choice in listOf(Appearance.Light, Appearance.Dark, Appearance.RoseWhite, Appearance.RoseBlack)) {
+            val scheme = choice.palette(false)
+            assertNotEquals(scheme.background, scheme.defaultBubble(false))
+            assertNotEquals(scheme.defaultBubble(true), scheme.defaultBubble(false))
+            assertEquals(Color(0xff09a466), scheme.callButton)
+            if (choice.fixed) {
+                assertEquals(scheme.surfaceContainerHigh, scheme.defaultBubble(false))
+                assertEquals(scheme.secondary, scheme.defaultBubble(true))
+            }
+        }
+    }
+
+    @Test
     fun headersUseLocalCalendarAndOnlyMarkDayBoundaries() {
         val today = LocalDate.of(2026, 1, 1)
         val zone = ZoneOffset.ofHours(3)

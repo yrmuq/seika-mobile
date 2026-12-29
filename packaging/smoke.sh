@@ -118,8 +118,18 @@ fi
 adb shell wm density 160
 adb shell wm size 390x892
 adb shell settings put system font_scale 1.0
+tap_label() {
+    python3 - "$1" "$2" <<'TAP' | xargs adb shell input tap
+import re, sys, xml.etree.ElementTree as ET
+node = next(n for n in ET.parse(sys.argv[1]).iter("node") if sys.argv[2] in (n.get("text"), n.get("content-desc")))
+x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
+print((x1+x2)//2, (y1+y2)//2)
+TAP
+}
+
 for theme in light dark rose-white rose-black; do
     screens=(list chat)
+    if [[ $theme == dark ]]; then screens+=(call); fi
     if [[ $theme == light ]]; then screens+=(profile settings appearance login); fi
     for screen in "${screens[@]}"; do
         name="reference-$screen-$theme"
@@ -137,6 +147,7 @@ labels = [node.get(k, "") for node in nodes for k in ("text", "content-desc")]
 required = {
     "list": ["Алексей Волков", "Все", "Группы", "Люди", "Боты", "Студия 12", "Лиза Миронова"],
     "chat": ["Лиза Миронова", "Красота! Поедем пораньше?", "Давай в восемь у метро?", "Отправить"],
+    "call": ["Лиза Миронова", "Громкость собеседника", "Другие действия", "Завершить звонок"],
     "profile": ["Профиль", "Лиза Миронова", "@liza"],
     "settings": ["Настройки", "Алексей Волков", "Оформление", "Безопасность"],
     "appearance": ["Оформление", "Rose White", "Rose Black", "Material You"],
@@ -148,24 +159,64 @@ if sys.argv[2] == "chat":
     assert any(node.get("class") == "android.widget.EditText" and
                "Давай в восемь у метро?" in node.get("text", "") for node in nodes)
 VERIFY
-        if [[ $screen == list && $theme == light ]]; then
-            python3 - "$RUNNER_TEMP/$name.xml" <<'ACCOUNT' | xargs adb shell input tap
-import re, sys, xml.etree.ElementTree as ET
-name = next(n for n in ET.parse(sys.argv[1]).iter("node") if "Алексей Волков" in n.get("text", ""))
-x1, y1, x2, y2 = map(int, re.findall(r"\d+", name.get("bounds")))
-print((x1+x2)//2, (y1+y2)//2)
-ACCOUNT
+        if [[ $screen == call ]]; then
+            tap_label "$RUNNER_TEMP/$name.xml" "Громкость собеседника"
+            sleep 1
+            adb shell uiautomator dump /sdcard/level.xml
+            adb exec-out cat /sdcard/level.xml > "$RUNNER_TEMP/level.xml"
+            grep -q '100%' "$RUNNER_TEMP/level.xml"
+            grep -q 'Завершить звонок' "$RUNNER_TEMP/level.xml"
+            adb exec-out screencap -p > login-reference-volume-dark.png
+        fi
+        if [[ $screen == list && ( $theme == light || $theme == dark ) ]]; then
+            tap_label "$RUNNER_TEMP/$name.xml" "Алексей Волков"
             sleep 1
             adb shell uiautomator dump /sdcard/account.xml
             adb exec-out cat /sdcard/account.xml > "$RUNNER_TEMP/account.xml"
             grep -q 'Мой аккаунт' "$RUNNER_TEMP/account.xml"
             grep -q 'Настройки' "$RUNNER_TEMP/account.xml"
-            adb exec-out screencap -p > login-reference-account-light.png
+            adb exec-out screencap -p > "login-reference-account-$theme.png"
+            if [[ $theme == dark ]]; then
+                tap_label "$RUNNER_TEMP/account.xml" "Настройки"
+                sleep 1
+                adb shell uiautomator dump /sdcard/menu.xml
+                adb exec-out cat /sdcard/menu.xml > "$RUNNER_TEMP/menu.xml"
+                grep -q 'Безопасность' "$RUNNER_TEMP/menu.xml"
+                adb exec-out screencap -p > login-reference-settings-dark.png
+                tap_label "$RUNNER_TEMP/menu.xml" "Оформление"
+                sleep 1
+                adb shell uiautomator dump /sdcard/appearance.xml
+                adb exec-out cat /sdcard/appearance.xml > "$RUNNER_TEMP/appearance.xml"
+                grep -q 'Графит' "$RUNNER_TEMP/appearance.xml"
+                grep -q 'Material You' "$RUNNER_TEMP/appearance.xml"
+                adb exec-out screencap -p > login-reference-appearance-dark.png
+                adb shell input keyevent BACK
+                sleep 1
+            fi
             adb shell input keyevent BACK
             sleep 1
             adb shell uiautomator dump /sdcard/list.xml
             adb exec-out cat /sdcard/list.xml > "$RUNNER_TEMP/list.xml"
             grep -q 'Студия 12' "$RUNNER_TEMP/list.xml"
+            if [[ $theme == light ]]; then
+                tap_label "$RUNNER_TEMP/list.xml" "Алексей Волков"
+                sleep 1
+                adb shell uiautomator dump /sdcard/add.xml
+                adb exec-out cat /sdcard/add.xml > "$RUNNER_TEMP/add.xml"
+                tap_label "$RUNNER_TEMP/add.xml" "Добавить аккаунт"
+                sleep 1
+                adb shell uiautomator dump /sdcard/signin.xml
+                adb exec-out cat /sdcard/signin.xml > "$RUNNER_TEMP/signin.xml"
+                grep -q 'Добавить аккаунт' "$RUNNER_TEMP/signin.xml"
+                grep -q 'Войти' "$RUNNER_TEMP/signin.xml"
+                adb exec-out screencap -p > login-reference-add-light.png
+                adb shell input keyevent BACK
+                sleep 1
+                adb shell uiautomator dump /sdcard/returned.xml
+                adb exec-out cat /sdcard/returned.xml > "$RUNNER_TEMP/returned.xml"
+                grep -q 'Алексей Волков' "$RUNNER_TEMP/returned.xml"
+                grep -q 'Студия 12' "$RUNNER_TEMP/returned.xml"
+            fi
         fi
     done
 done

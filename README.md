@@ -34,8 +34,8 @@ Seika Mobile is a Kotlin and Jetpack Compose client for [Seika Server](https://g
 
 Input | Action
 --- | ---
-Hold Send | Record a voice note. Slide up to lock recording or left to cancel.
-Release Send | Attach the recording for review.
+Hold the microphone in an empty composer | Record a voice note. Slide up to lock recording or left to cancel.
+Release the microphone | Attach the recording for review.
 Tap Send | Send the draft including its attachments.
 Pull down at the top of the chat list | Open or dismiss search. Use Back to clear and close it.
 Tap your name or avatar above the chat list | Edit your profile, switch or add an account, open settings or sign out.
@@ -43,9 +43,15 @@ Swipe the chat list | Switch between the available categories.
 Scroll toward older messages | History loads automatically near the top. Tap **Earlier messages** to retry if needed.
 Tap a section heading | Collapse or expand the section.
 Tap or drag across a waveform | Seek in a voice note.
+Tap the magnifying glass in a chat | Search in the header. Use Back to keep the conversation open.
+Tap the name at the top of a chat | Open the profile and notification controls.
 Hold a message | Open the context menu.
-Tap the speaker in a call | Adjust voice volume or choose an audio device.
-Tap the monitor with a speaker beside Stop or Hide | Adjust only that participant's screen audio from 0% to 200% for this call.
+Tap the speaker in a call | Adjust voice volume. Tap a participant to adjust their individual level.
+Tap the monitor with a speaker | Adjust the visible stream's audio from 0% to 200% for this call.
+Tap Hide on a stream | Stop watching locally. Use **Resume viewing** to watch again.
+Tap More actions in a call | Choose a speaker, share your screen or switch cameras. In a direct call, you can also stop the other person's stream.
+Tap the red handset | End the call, including during screen sharing.
+Tap the green handset in the active chat or the call strip | Return to a minimized call.
 Tap the About logo five times | Show or hide Dev settings.
 
 If a connection drops while editing and the message has since changed, review the latest text. Use **Retry sending** on that edit to apply it or cancel the pending edit to keep the current version.

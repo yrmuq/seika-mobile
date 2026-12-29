@@ -5,23 +5,21 @@ import android.media.projection.MediaProjectionManager
 import androidx.activity.compose.*
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.filled.StopScreenShare
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalConfiguration
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
@@ -49,24 +47,43 @@ private fun CallAction(
     icon: ImageVector,
     title: String,
     selected: Boolean = false,
-    muted: Boolean = false,
     action: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val bg = when {
-        muted -> scheme.callRed.copy(alpha = .14f)
-        selected -> scheme.softAccent
-        else -> scheme.surfaceContainer
+    IconButton(action, Modifier.size(48.dp), colors = IconButtonDefaults.iconButtonColors(
+        containerColor = if (selected) scheme.secondary else Color.Transparent,
+        contentColor = if (selected) scheme.onSecondary else scheme.onSurface,
+    )) { Icon(icon, t(title), Modifier.size(23.dp)) }
+}
+
+@Composable
+internal fun callDuration(c: Calls): String {
+    val seconds by produceState(0, c.started) {
+        while (isActive) {
+            value = Duration.between(c.started, Instant.now()).seconds.coerceAtLeast(0).toInt()
+            delay(1000)
+        }
     }
-    val fg = when {
-        muted -> scheme.callRed
-        selected -> scheme.onSoftAccent
-        else -> scheme.onSurface
+    return duration(seconds)
+}
+
+@Composable
+internal fun ReturnToCall(h: Hub, a: Account?) {
+    val c = h.calls
+    val scheme = MaterialTheme.colorScheme
+    val chat = if (a === c.owner) h.chats.firstOrNull { it.id == c.chat } else null
+    val name = if (a != null && chat != null) chat.title(a.uid) else t("Call in progress")
+    Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 7.dp)
+        .clip(CircleShape).background(scheme.softAccent).clickable(onClickLabel = t("Back to call")) {
+            c.minimized = false
+        }.heightIn(min = 48.dp).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (a != null && chat != null) Avatar(a, if (chat.str("kind") == "group") chat else chat.peer(a.uid), name, 32)
+        Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = scheme.onSoftAccent)
+        Text(callDuration(c), fontSize = 13.sp, color = scheme.onSoftAccent)
+        Icon(LineIcons.Phone, null, Modifier.size(18.dp), tint = scheme.onSoftAccent)
     }
-    FilledIconButton(
-        action, Modifier.size(48.dp), shape = CircleShape,
-        colors = IconButtonDefaults.filledIconButtonColors(containerColor = bg, contentColor = fg),
-    ) { Icon(icon, t(title), Modifier.size(23.dp)) }
 }
 
 @Composable
@@ -89,30 +106,18 @@ fun LiveVideo(r: Room, track: VideoTrack) {
     }
 }
 
+private enum class Level { Voice, Stream }
+
 @Composable
-private fun StreamVolume(calls: Calls, uid: String, tint: Color = LocalContentColor.current) {
-    val value = calls.streamVolumes[uid] ?: 1f
-    var open by remember(calls.call, uid) { mutableStateOf(false) }
-    val title = t("Stream volume")
-    Box {
-        IconButton({ open = true }, Modifier.size(48.dp)) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.DesktopWindows, title, Modifier.size(28.dp), tint)
-                Icon(
-                    if (value == 0f) Icons.AutoMirrored.Filled.VolumeOff
-                    else Icons.AutoMirrored.Filled.VolumeUp,
-                    null,
-                    Modifier.offset(y = (-2).dp).size(14.dp),
-                    tint,
-                )
-            }
+private fun VolumePanel(label: String, value: Float, change: (Float) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(18.dp))
+        .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 2.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(label, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text("${(value * 100).roundToInt()}%", color = scheme.onSoftAccent, fontSize = 14.sp)
         }
-        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp)) {
-            Column(Modifier.width(254.dp).padding(horizontal = 18.dp, vertical = 6.dp)) {
-                Text(title + " · " + (value * 100).toInt() + "%", fontWeight = FontWeight.SemiBold)
-                Slider(value, { calls.streamVolume(uid, it) }, valueRange = 0f..2f)
-            }
-        }
+        TouchSlider(value, 2f, label, change)
     }
 }
 
@@ -126,7 +131,7 @@ private fun Indicators(c: Calls, p: Participant, self: Boolean, tint: Color) {
     if (micOff || soundOff)
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (micOff) Icon(Icons.Default.MicOff, t("Mute"), Modifier.size(19.dp), tint)
-            if (soundOff) Icon(Icons.AutoMirrored.Filled.VolumeOff, t("Mute"), Modifier.size(19.dp), tint)
+            if (soundOff) Icon(LineIcons.VolumeX, t("Mute"), Modifier.size(19.dp), tint)
         }
 }
 
@@ -144,15 +149,14 @@ private fun DirectStage(
     val video = other?.getTrackPublication(Track.Source.CAMERA)?.takeUnless { it.muted }?.track as? VideoTrack
     val local = r?.localParticipant
     val preview = local?.getTrackPublication(Track.Source.CAMERA)?.takeUnless { it.muted }?.track as? VideoTrack
-    val glow = if (other?.isSpeaking == true) scheme.callGreen else scheme.primary
-    val field = remember(scheme) { Brush.radialGradient(listOf(scheme.softAccent, scheme.surfaceContainer)) }
+    val glow = scheme.callGreen
     BoxWithConstraints(
-        modifier.clip(RoundedCornerShape(20.dp)).background(field)
+        modifier.clip(RoundedCornerShape(20.dp)).background(scheme.surface)
             .clickable(enabled = id.isNotEmpty()) { volume(id) },
         contentAlignment = Alignment.Center,
     ) {
         val short = maxHeight < 250.dp
-        val avatar = s.metric("call_avatar")
+        val avatar = (s.metric("call_avatar") * if (short) 1.06f else 1.69f).roundToInt()
         if (video != null && r != null) {
             Box(Modifier.fillMaxSize().background(Color.Black)) { LiveVideo(r, video) }
         } else {
@@ -162,8 +166,8 @@ private fun DirectStage(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Box(
-                    Modifier.background(glow.copy(alpha = .08f), CircleShape).padding(10.dp)
-                        .background(glow.copy(alpha = .17f), CircleShape).padding(7.dp),
+                    Modifier.border(if (other?.isSpeaking == true) 4.dp else 2.dp, glow, CircleShape)
+                        .padding(7.dp),
                 ) {
                     Avatar(a, peer, title, avatar)
                 }
@@ -180,7 +184,7 @@ private fun DirectStage(
             Box(Modifier.align(Alignment.TopStart).padding(12.dp)) {
                 Indicators(c, other, false, if (video == null) scheme.callRed else Color.White)
             }
-        if (local != null && r != null) {
+        if (local != null && (preview != null || video != null)) {
             val corner = RoundedCornerShape(16.dp)
             Box(
                 Modifier.align(Alignment.BottomEnd).padding(10.dp)
@@ -217,6 +221,8 @@ fun CallPage(h: Hub) {
             if (it.resultCode == -1 && c.room === r) c.share(it.data)
         }
     var route by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
+    var level by remember(c.call) { mutableStateOf<Level?>(null) }
     var volume by remember { mutableStateOf("") }
     var index by remember { mutableIntStateOf(0) }
     var absent by remember { mutableStateOf(false) }
@@ -231,6 +237,13 @@ fun CallPage(h: Hub) {
     val screens = streams.filter { it.identity?.value !in c.hidden }
     val focus = screens.getOrNull(index) ?: screens.firstOrNull()
     val screen = focus?.getTrackPublication(Track.Source.SCREEN_SHARE)?.track as? VideoTrack
+    val remote = focus?.identity?.value
+    val hasHidden = streams.any { it.identity?.value in c.hidden }
+    fun resume() {
+        c.hidden.clear()
+        c.subscribe()
+    }
+    LaunchedEffect(remote) { if (remote == null && level == Level.Stream) level = null }
     val missing =
         chat?.items("members").orEmpty().filter {
             it.str("user_id") != a.uid && list.none { p -> p.identity?.value == it.str("user_id") }
@@ -247,7 +260,9 @@ fun CallPage(h: Hub) {
         }
     }
     LaunchedEffect(missing.size) { if (missing.isEmpty()) absent = false }
-    BackHandler { c.minimized = true }
+    BackHandler {
+        if (level != null) level = null else c.minimized = true
+    }
     if (c.pip) {
         val track =
             screen
@@ -264,67 +279,23 @@ fun CallPage(h: Hub) {
         Modifier.fillMaxSize().background(scheme.surface),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(horizontal = 9.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CallAction(Icons.Default.KeyboardArrowDown, "Minimize") { c.minimized = true }
-            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                Text(
-                    chat?.title(a.uid)?.ifBlank { null } ?: t("Call in progress"),
-                    color = scheme.onSurface, fontSize = s.metric("chat_name").sp,
-                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(Modifier.size(7.dp).background(scheme.callGreen, CircleShape))
-                    Text(
-                        duration(seconds), fontSize = s.metric("call_status").sp,
-                        color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
+        val compact = LocalConfiguration.current.screenHeightDp <= 480
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = if (compact) 0.dp else 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            CallAction(LineIcons.ChevronDown, "Minimize") { c.minimized = true }
+            val connected = r?.state == Room.State.CONNECTED
+            val label = when {
+                group -> chat.title(a.uid)
+                connected -> t("Connected")
+                else -> t("Connecting…")
             }
+            Text(label, Modifier.weight(1f), textAlign = TextAlign.Center, fontSize = 14.sp,
+                color = if (connected) scheme.callGreen else scheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (group && missing.isNotEmpty())
-                CallAction(
-                    Icons.Default.Person,
-                    "Absent",
-                    selected = absent,
-                ) {
-                    absent = !absent
-                }
-            if (group && c.hidden.isNotEmpty())
-                CallAction(Icons.Default.Visibility, "Show screen") {
-                    c.hidden.clear()
-                    c.subscribe()
-                }
-            Box {
-                CallAction(
-                    if (c.output == 0f) Icons.AutoMirrored.Filled.VolumeOff
-                    else Icons.AutoMirrored.Filled.VolumeUp,
-                    "Voice volume",
-                    selected = route,
-                ) {
-                    route = true
-                    bt { route = true }
-                }
-                DropdownMenu(route, { route = false }, shape = RoundedCornerShape(18.dp)) {
-                    Column(Modifier.width(254.dp).padding(horizontal = 18.dp, vertical = 6.dp)) {
-                        Text(
-                            t("Voice volume") + " · " + (c.output * 100).toInt() + "%",
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Slider(c.output, c::volume, valueRange = 0f..2f)
-                    }
-                    c.endpoints.forEach { e ->
-                        DropdownMenuItem(
-                            text = { Text(e.name.toString()) },
-                            onClick = {
-                                route = false
-                                c.select(e)
-                            },
-                        )
-                    }
-                }
-            }
+                CallAction(Icons.Default.Person, "Absent", selected = absent) { absent = !absent }
+            Text(duration(seconds), Modifier.widthIn(min = 49.dp), fontSize = (s.metric("call_status") + 2).sp,
+                textAlign = TextAlign.Center, color = scheme.onSurface, maxLines = 1)
         }
         if (screen != null && r != null && !absent)
             Box(
@@ -336,12 +307,6 @@ fun CallPage(h: Hub) {
                     Modifier.align(Alignment.TopEnd).padding(9.dp)
                         .background(Color.Black.copy(alpha = .62f), RoundedCornerShape(24.dp))
                 ) {
-                    if (group) {
-                        focus.identity?.value?.let { StreamVolume(c, it, Color.White) }
-                        Tool(Icons.Default.VisibilityOff, "Hide", Color.White) {
-                            focus.identity?.value?.let { c.stopRemote(it, false) }
-                        }
-                    }
                     if (screens.size > 1)
                         Tool(Icons.Default.SwapHoriz, "Switch", Color.White) {
                             index = (index + 1) % screens.size
@@ -436,120 +401,135 @@ fun CallPage(h: Hub) {
                     }
                 }
         }
-        if (volume.isNotEmpty())
-            AlertDialog(
-                onDismissRequest = { volume = "" },
-                title = { Text(t("Voice volume")) },
-                text = {
-                    Column {
-                        val v = c.volumes[volume] ?: 1f
-                        Text((v * 100).toInt().toString() + "%")
-                        Slider(
-                            v,
-                            {
-                                c.volumes[volume] = it
-                                c.subscribe()
-                            },
-                            valueRange = 0f..2f,
-                        )
+        if (volume.isNotEmpty()) {
+            val person = list.firstOrNull { it.identity?.value == volume }
+            TouchSheet(person?.name?.ifBlank { null } ?: t("Voice volume"), { volume = "" }) {
+                VolumePanel(t("Voice volume"), c.volumes[volume] ?: 1f) {
+                    c.volumes[volume] = it
+                    c.subscribe()
+                }
+            }
+        }
+        if (route) TouchSheet(t("Select speaker"), { route = false }) {
+            c.endpoints.forEach { endpoint ->
+                DropdownMenuItem(text = { Text(endpoint.name.toString()) },
+                    trailingIcon = { if (c.route == endpoint) Icon(LineIcons.Check, null) },
+                    onClick = { route = false; c.select(endpoint) })
+            }
+            if (c.endpoints.isEmpty()) Text(t("System"), Modifier.padding(14.dp))
+        }
+        if (more) TouchSheet(t("In call"), { more = false }) {
+            ActionRow(if (c.sharing) "Stop screen" else "Share my screen", LineIcons.Monitor, sheet = true) {
+                more = false
+                if (c.sharing) c.share(null)
+                else capture.launch(ctx.getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
+            }
+            ActionRow("Select speaker", LineIcons.Volume2, sheet = true) {
+                more = false
+                route = true
+                bt { route = true }
+            }
+            if (c.camera) ActionRow("Switch camera", Icons.Default.FlipCameraAndroid, sheet = true) {
+                more = false
+                c.flip()
+            }
+            if (!group && missing.isNotEmpty() && c.call.isNotEmpty())
+                ActionRow("Ring again", LineIcons.Phone, sheet = true) {
+                    more = false
+                    redial(missing.first().str("user_id"))
+                }
+            if (hasHidden) ActionRow("Resume viewing", LineIcons.Eye, sheet = true) {
+                more = false
+                resume()
+            }
+            if (remote != null && compact) ActionRow("Hide", LineIcons.EyeOff, sheet = true) {
+                more = false
+                c.stopRemote(remote, false)
+            }
+            if (!group && remote != null) ActionRow("Stop remote stream", Icons.AutoMirrored.Filled.StopScreenShare,
+                sheet = true, danger = true) {
+                more = false
+                c.stopRemote(remote, true)
+            }
+        }
+        Column(Modifier.widthIn(max = 412.dp).fillMaxWidth()
+            .padding(horizontal = 10.dp).padding(bottom = if (compact) 4.dp else 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 12.dp)) {
+            if (remote != null && !compact) {
+                Row(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(22.dp))
+                    .padding(horizontal = 15.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Icon(LineIcons.Monitor, null, Modifier.size(22.dp), tint = scheme.onSoftAccent)
+                    Column(Modifier.weight(1f)) {
+                        Text(t("Stream"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        val sender = chat?.items("members")?.firstOrNull { it.str("user_id") == remote }
+                        Text(sender?.str("display_name") ?: focus.name.orEmpty(), color = scheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
                     }
-                },
-                confirmButton = { TextButton({ volume = "" }) { Text(t("Close")) } },
-            )
-        val endColor = scheme.callRed.ink()
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 15.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CallAction(
-                if (c.muted) Icons.Default.MicOff else Icons.Default.Mic,
-                "Microphone",
-                muted = c.muted,
-            ) {
+                    TextButton({ c.stopRemote(remote, false) }) {
+                        Text(t("Hide"), color = scheme.onSoftAccent)
+                    }
+                }
+            } else if (hasHidden && !compact) {
+                TextButton(::resume) { Text(t("Resume viewing")) }
+            }
+            val panel: @Composable () -> Unit = {
+                if (level == Level.Stream && remote != null) {
+                    VolumePanel(t("Stream volume"), c.streamVolumes[remote] ?: 1f) { c.streamVolume(remote, it) }
+                } else if (level == Level.Voice) VolumePanel(t("Voice volume"), c.output, c::volume)
+            }
+            if (compact && level != null) TouchSheet(t("Volume"), { level = null }) { panel() }
+            else panel()
+            CallDock(h, remote, level, camera, { level = if (it == level) null else it }, { more = true })
+        }
+    }
+}
+
+@Composable
+private fun CallDock(
+    h: Hub, remote: String?, level: Level?, camera: (() -> Unit) -> Unit,
+    select: (Level) -> Unit, more: () -> Unit,
+) {
+    val c = h.calls
+    val scheme = MaterialTheme.colorScheme
+    val cameraAvailable = LocalContext.current.packageManager.hasSystemFeature("android.hardware.camera.any")
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val count = 4 + (if (cameraAvailable) 1 else 0) + (if (remote != null) 1 else 0)
+        val width = (maxWidth - 10.dp - 48.dp * (count - 1)).coerceIn(48.dp, 60.dp)
+        val shape = if (maxWidth >= 48.dp * count + 10.dp) CircleShape else RoundedCornerShape(26.dp)
+        FlowRow(Modifier.fillMaxWidth().background(scheme.surfaceContainer, shape)
+            .border(1.dp, scheme.outlineVariant, shape).padding(5.dp),
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            CallAction(if (c.muted) Icons.Default.MicOff else LineIcons.Mic,
+                if (c.muted) "Unmute microphone" else "Mute microphone", selected = c.muted) {
                 c.mic(c.muted)
             }
-            if (ctx.packageManager.hasSystemFeature("android.hardware.camera.any")) {
-                CallAction(
-                    if (c.camera) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                    "Camera",
-                    selected = c.camera,
-                ) {
-                    camera { c.cam(!c.camera) }
-                }
-                if (c.camera) CallAction(Icons.Default.FlipCameraAndroid, "Switch") { c.flip() }
-            }
-            CallAction(
-                if (c.sharing) Icons.Default.StopScreenShare else Icons.Default.ScreenShare,
-                "Screen share",
-                selected = c.sharing,
-            ) {
-                if (c.sharing) c.share(null)
-                else
-                    capture.launch(
-                        ctx.getSystemService(MediaProjectionManager::class.java)
-                            .createScreenCaptureIntent()
-                    )
-            }
-            val remote = focus?.identity?.value
-            if (!group && remote != null) {
-                Box(Modifier.background(scheme.surfaceContainer, CircleShape)) {
-                    StreamVolume(c, remote, scheme.onSurface)
-                }
-                var progress by remember { mutableFloatStateOf(0f) }
-                Box(
-                    Modifier.size(54.dp).pointerInput(remote) {
-                        detectTapGestures(
-                            onPress = {
-                                val start = System.nanoTime()
-                                val up =
-                                    withTimeoutOrNull(1500) {
-                                        coroutineScope {
-                                            val ring = launch {
-                                                while (isActive) {
-                                                    progress = (System.nanoTime() - start) / 1.5e9f
-                                                    delay(16)
-                                                }
-                                            }
-                                            try {
-                                                tryAwaitRelease()
-                                            } finally {
-                                                ring.cancel()
-                                            }
-                                        }
-                                    }
-                                progress = 0f
-                                if (up == null) h.task { c.end() }
-                                else if (up) c.stopRemote(remote, true)
-                            }
-                        )
-                    },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        Modifier.size(44.dp).background(scheme.callRed, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Default.StopScreenShare, t("Stop screen"), tint = endColor)
-                    }
-                    CircularProgressIndicator({ progress }, Modifier.fillMaxSize(), color = scheme.callRed)
-                }
-            } else
-                Button(
-                    { h.task { c.end() } },
-                    modifier = Modifier.width(72.dp).height(48.dp),
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(0.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = scheme.callRed, contentColor = endColor),
-                ) {
-                    Icon(Icons.Default.CallEnd, t("Hang up"))
-                }
-            if (!group && missing.isNotEmpty() && c.call.isNotEmpty())
-                Box(Modifier.background(scheme.callGreen.copy(alpha = .12f), CircleShape)) {
-                    Tool(Icons.Default.Call, "Ring again", scheme.callGreen) {
-                        redial(missing.first().str("user_id"))
+            if (cameraAvailable)
+                CallAction(if (c.camera) LineIcons.Video else Icons.Default.VideocamOff,
+                    "Camera", selected = c.camera) { camera { c.cam(!c.camera) } }
+            CallAction(if (c.output == 0f) LineIcons.VolumeX else LineIcons.Volume2, "Voice volume",
+                selected = level == Level.Voice) { select(Level.Voice) }
+            if (remote != null) {
+                val selected = level == Level.Stream
+                IconButton({ select(Level.Stream) }, Modifier.size(48.dp),
+                    colors = IconButtonDefaults.iconButtonColors(
+                        containerColor = if (selected) scheme.secondary else Color.Transparent,
+                        contentColor = if (selected) scheme.onSecondary else scheme.onSurface,
+                    )) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(LineIcons.Monitor, t("Stream volume"), Modifier.size(26.dp))
+                        Icon(if (c.streamVolumes[remote] == 0f) LineIcons.VolumeX else LineIcons.Volume2,
+                            null, Modifier.offset(y = (-2).dp).size(12.dp))
                     }
                 }
+            }
+            CallAction(Icons.Default.MoreHoriz, "More actions", action = more)
+            Button({ h.task { c.end() } }, modifier = Modifier.width(width).height(48.dp),
+                contentPadding = PaddingValues(0.dp), shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xffd7374d), contentColor = Color.White)) {
+                Icon(Icons.Default.CallEnd, t("Hang up"))
+            }
         }
     }
 }

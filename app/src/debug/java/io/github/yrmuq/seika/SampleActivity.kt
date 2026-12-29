@@ -82,6 +82,16 @@ class SampleActivity : FragmentActivity() {
                 var prepared by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) {
                     prepareReference(h, a, intent.getStringExtra("theme").orEmpty(), screen)
+                    if (screen == "reference-list") {
+                        h.accounts = listOf(a)
+                        h.active = a
+                    }
+                    if (screen == "reference-call") {
+                        // Only the isolated debug hub is populated. No room, permissions or network.
+                        h.calls.owner = a
+                        h.calls.chat = "1"
+                        h.calls.started = java.time.Instant.now().minusSeconds(83)
+                    }
                     prepared = true
                 }
                 if (!prepared) return@setContent
@@ -98,6 +108,8 @@ class SampleActivity : FragmentActivity() {
                 ) {
                     when (screen) {
                         "reference-login" -> Login(h, m)
+                        "reference-list" -> AppPages(h, a, m)
+                        "reference-call" -> CallPage(h)
                         "reference-chat", "header" -> Column { Conversation(h, a, "1") }
                         "reference-profile" -> Profile(h, a, h.chats.first { it.id == "1" }) { finish() }
                         "reference-appearance" -> Preferences(h, a, "Appearance") { finish() }

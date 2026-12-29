@@ -1,7 +1,6 @@
 package io.github.yrmuq.seika
 
 import android.Manifest.permission.*
-import android.net.Uri
 import androidx.activity.compose.*
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.animation.*
@@ -18,10 +17,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -186,6 +184,11 @@ internal fun shouldLoadEarlier(
     lastVisible: Int,
 ) = oldest != null && oldest != requested && lastVisible >= 0 && count - lastVisible <= 10
 
+internal fun Calls.openChatCall(a: Account, chat: Obj) {
+    val callId = chat.str("active_call_id")
+    begin(a, chat.id, if (callId.isNotBlank()) Incoming(a, chat.id, callId, chat.title(a.uid)) else null)
+}
+
 @OptIn(kotlinx.coroutines.FlowPreview::class)
 @Composable
 fun Conversation(h: Hub, a: Account, id: String) {
@@ -222,28 +225,31 @@ fun Conversation(h: Hub, a: Account, id: String) {
         }
     LaunchedEffect(d) { d.load() }
     DisposableEffect(d) { onDispose { h.recorder.stop() } }
-    if (profile && chat != null) {
-        Profile(h, a, chat) { profile = false }
-        return
+    val sameCall = h.calls.owner === a && h.calls.chat == id
+    if (profile && chat != null) Profile(h, a, chat) { profile = false }
+    fun back() {
+        when {
+            profile -> profile = false
+            search -> { search = false; q = "" }
+            else -> h.open("")
+        }
     }
-    BackHandler {
-        if (search) {
-            search = false
-            q = ""
-        } else h.open("")
-    }
+    BackHandler { back() }
     val compact = LocalConfiguration.current.screenWidthDp <= 362
     val short = LocalConfiguration.current.screenHeightDp <= 700
     val headerHeight = if (short && s["dev.chat_header_height"].isBlank()) 60 else s.metric("chat_header_height")
     Row(
         Modifier.fillMaxWidth()
+            .then(if (profile) Modifier.blur(4.dp) else Modifier)
             .background(scheme.surface)
             .heightIn(min = headerHeight.dp)
             .padding(start = 2.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Tool(LineIcons.ArrowLeft, "Back", scheme.onSurface) { h.open("") }
-        if (chat != null) {
+        Tool(LineIcons.ArrowLeft, "Back", scheme.onSurface, ::back)
+        if (search) {
+            SearchPill(q, { q = it }, modifier = Modifier.weight(1f), placeholder = "Search messages", close = ::back)
+        } else if (chat != null) {
             val title = chat.title(a.uid)
             val peer = chat.peer(a.uid) ?: chat.items("bots").firstOrNull()
             Row(
@@ -259,7 +265,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                     if (chat.str("kind") == "group") chat
                     else peer ?: chat.items("bots").firstOrNull(),
                     title,
-                    s.metric("header_avatar") - if (compact) 4 else 0,
+                    s.metric("header_avatar") + if (compact) 0 else 3,
                     scheme.surface,
                     category(chat) == "People",
                 )
@@ -273,7 +279,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         lineHeight = 1.28.em,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val status =
+                    val status = if (sameCall) t("In call") + " · " + callDuration(h.calls) else
                         when (h.writing) {
                             "typing" -> t("Typing…")
                             "erasing" -> t("Erasing…")
@@ -288,6 +294,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         Text(
                             status,
                             color = when {
+                                sameCall -> scheme.callGreen
                                 h.writing.isNotEmpty() -> scheme.onSoftAccent
                                 status == t("Online") -> scheme.callGreen
                                 else -> scheme.onSurfaceVariant
@@ -301,44 +308,21 @@ fun Conversation(h: Hub, a: Account, id: String) {
                 }
             }
         } else Spacer(Modifier.weight(1f))
-        Tool(LineIcons.Search, "Search", scheme.onSurfaceVariant) {
-            search = !search
-            q = ""
-        }
-        if (chat != null && !chat.optBoolean("is_bot_dm") && h.calls.owner == null)
-            FilledIconButton(
-                {
-                    mic {
-                        val call = chat.str("active_call_id")
-                        h.calls.begin(
-                            a,
-                            id,
-                            if (call.isNotBlank()) Incoming(a, id, call, chat.title(a.uid))
-                            else null,
-                        )
+        if (!search) {
+            Tool(LineIcons.Search, "Search messages", scheme.onSurfaceVariant) { search = true }
+            if (chat != null && !chat.optBoolean("is_bot_dm") && (sameCall || h.calls.owner == null))
+                IconButton({
+                    if (sameCall) h.calls.minimized = false else mic { h.calls.openChatCall(a, chat) }
+                }, Modifier.size(48.dp)) {
+                    Box(Modifier.size(42.dp).background(scheme.callButton, CircleShape),
+                        contentAlignment = Alignment.Center) {
+                        Icon(LineIcons.Phone, t(if (sameCall) "Back to call" else "Call"),
+                            Modifier.size(20.dp), tint = Color.White)
                     }
-                },
-                modifier = Modifier.size(44.dp).shadow(5.dp, CircleShape,
-                    ambientColor = scheme.callButton, spotColor = scheme.callButton),
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = scheme.callButton,
-                    contentColor = Color.White,
-                ),
-            ) {
-                Icon(LineIcons.Phone, t("Call"), Modifier.size(21.dp))
-            }
+                }
+        }
     }
     HorizontalDivider(color = scheme.outlineVariant)
-    AnimatedVisibility(
-        search,
-        enter = expandVertically() + fadeIn(),
-        exit = shrinkVertically() + fadeOut(),
-    ) {
-        SearchPill(q, { q = it }) {
-            search = false
-            q = ""
-        }
-    }
     val ready = messages.isNotEmpty()
     val restoring = current && h.restoreThrough != null
     val newest = messages.lastOrNull()?.id
@@ -407,7 +391,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
     val authors = remember(chat) { MessageAuthors(chat) }
     val today = LocalToday.current
     Column(
-        Modifier.fillMaxSize().background(scheme.background),
+        Modifier.fillMaxSize().then(if (profile) Modifier.blur(4.dp) else Modifier).background(scheme.background),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.weight(1f).widthIn(max = 1000.dp)) {
@@ -417,7 +401,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                 overscrollEffect = null,
                 reverseLayout = true,
                 contentPadding = PaddingValues(horizontal = s.metric("card_padding").dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(13.dp),
             ) {
                 itemsIndexed(filtered, key = { _, msg -> msg.id }) { index, msg ->
                     val created = msg.str("created_at")
@@ -507,16 +491,15 @@ fun Conversation(h: Hub, a: Account, id: String) {
         }
         var focused by remember(d) { mutableStateOf(false) }
         val fieldColor = scheme.surfaceContainer
-        val border = if (focused) scheme.onSoftAccent
-            else lerp(scheme.outlineVariant, scheme.onSurfaceVariant, .32f)
+        val border = if (focused) scheme.onSoftAccent else scheme.onSurfaceVariant.copy(alpha = .34f)
         if (d.loaded)
             Column(
                 Modifier.widthIn(max = 1000.dp).fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .padding(horizontal = if (compact) 6.dp else 10.dp).padding(bottom = 10.dp)
+                    .clip(RoundedCornerShape(18.dp))
                     .background(fieldColor)
-                    .border(1.dp, border, RoundedCornerShape(22.dp))
-                    .padding(6.dp),
+                    .border(1.dp, border, RoundedCornerShape(18.dp))
+                    .padding(4.dp),
             ) {
             if (d.reply.isNotEmpty() || d.edit.isNotEmpty())
                 Row(
@@ -561,7 +544,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                                 contentColor = scheme.onSurface,
                             ) {
                                 Row(
-                                    Modifier.padding(start = 10.dp, end = 34.dp, top = 8.dp, bottom = 8.dp),
+                                    Modifier.padding(start = 10.dp, end = 48.dp, top = 8.dp, bottom = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
@@ -578,11 +561,10 @@ fun Conversation(h: Hub, a: Account, id: String) {
                             }
                             IconButton(
                                 { d.removeShare(card) },
-                                Modifier.align(Alignment.TopEnd)
-                                    .background(Red, CircleShape)
-                                    .size(24.dp),
+                                Modifier.align(Alignment.TopEnd).size(48.dp),
                             ) {
-                                Icon(LineIcons.X, t("Remove"), Modifier.size(14.dp), tint = Color.White)
+                                Icon(LineIcons.X, t("Remove"),
+                                    Modifier.size(24.dp).background(Red, CircleShape).padding(5.dp), tint = Color.White)
                             }
                         }
                     }
@@ -591,11 +573,10 @@ fun Conversation(h: Hub, a: Account, id: String) {
                             Media(h, a, f, true)
                             IconButton(
                                 { d.remove(f) },
-                                Modifier.align(Alignment.TopEnd)
-                                    .background(Red, CircleShape)
-                                    .size(28.dp),
+                                Modifier.align(Alignment.TopEnd).size(48.dp),
                             ) {
-                                Icon(LineIcons.X, t("Remove"), tint = Color.White)
+                                Icon(LineIcons.X, t("Remove"),
+                                    Modifier.size(24.dp).background(Red, CircleShape).padding(5.dp), tint = Color.White)
                             }
                         }
                     }
@@ -650,33 +631,19 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         if (shareGroups.isEmpty() && shareBots.isEmpty()) pick.launch(arrayOf("*/*"))
                         else plusMenu = !plusMenu
                     }
-                    DropdownMenu(plusMenu, { plusMenu = false }) {
-                        if (shareGroups.isNotEmpty())
-                            DropdownMenuItem(
-                                leadingIcon = { Icon(LineIcons.Users, null) },
-                                text = { Text(t("Group")) },
-                                onClick = {
-                                    plusMenu = false
-                                    pickShare = "group"
-                                },
-                            )
-                        if (shareBots.isNotEmpty())
-                            DropdownMenuItem(
-                                leadingIcon = { Icon(LineIcons.Bot, null, Modifier.size(22.dp)) },
-                                text = { Text(t("Bot")) },
-                                onClick = {
-                                    plusMenu = false
-                                    pickShare = "bot"
-                                },
-                            )
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(LineIcons.File, null, Modifier.size(22.dp)) },
-                            text = { Text(t("File")) },
-                            onClick = {
-                                plusMenu = false
-                                pick.launch(arrayOf("*/*"))
-                            },
-                        )
+                    TouchMenu(plusMenu, { plusMenu = false }) {
+                        if (shareGroups.isNotEmpty()) ActionRow("Group", LineIcons.Users, sheet = true) {
+                            plusMenu = false
+                            pickShare = "group"
+                        }
+                        if (shareBots.isNotEmpty()) ActionRow("Bot", LineIcons.Bot, sheet = true) {
+                            plusMenu = false
+                            pickShare = "bot"
+                        }
+                        ActionRow("File", LineIcons.File, sheet = true) {
+                            plusMenu = false
+                            pick.launch(arrayOf("*/*"))
+                        }
                     }
                 }
                 val rec = h.recorder
@@ -733,16 +700,14 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         Icon(LineIcons.Smile, t("Emoji"), tint = scheme.onSurfaceVariant)
                     }
                 }
-                Box(
-                    Modifier.size(48.dp).pointerInput(d) {
+                val empty = d.text.isBlank() && d.files.isEmpty() && d.shares.isEmpty()
+                val action = if (!empty) Modifier.clickable(enabled = !d.busy && !rec.recording) { d.send() }
+                    else Modifier.pointerInput(d) {
                         awaitEachGesture {
                             val start = awaitFirstDown()
                             start.consume()
                             val short = withTimeoutOrNull(350) { waitForUpOrCancellation() != null }
-                            if (short == true) {
-                                if (d.text.isBlank() && d.files.isEmpty() && d.shares.isEmpty()) mic {}
-                                else d.send()
-                            }
+                            if (short == true && !rec.recording) mic {}
                             if (short == null && !rec.recording && !d.busy) {
                                 if (
                                     h.app.checkSelfPermission(RECORD_AUDIO) !=
@@ -777,10 +742,8 @@ fun Conversation(h: Hub, a: Account, id: String) {
                                 }
                             }
                         }
-                    },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val empty = d.text.isBlank() && d.files.isEmpty() && d.shares.isEmpty()
+                    }
+                Box(Modifier.size(48.dp).clip(CircleShape).then(action), contentAlignment = Alignment.Center) {
                     Box(
                         Modifier.size(44.dp).clip(CircleShape).background(scheme.secondary),
                         contentAlignment = Alignment.Center,
@@ -855,6 +818,27 @@ private fun LinkButton(
                 LocalContentColor.current,
                 Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 5.dp),
             )
+        }
+    }
+}
+
+// Measure rich text once and give the timestamp its own line only when needed.
+@Composable
+private fun StampedText(gap: Dp, stamp: @Composable () -> Unit, body: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(content = {
+        Column { body() }
+        Box { stamp() }
+    }) { children, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val message = children[0].measure(loose)
+        val time = children[1].measure(loose)
+        val row = message.width + 12.dp.roundToPx() + time.width
+        val inline = row <= constraints.maxWidth
+        val w = if (inline) row else maxOf(message.width, time.width)
+        val h = if (inline) maxOf(message.height, time.height) else message.height + gap.roundToPx() + time.height
+        layout(w, h) {
+            message.placeRelative(0, 0)
+            time.placeRelative(w - time.width, h - time.height)
         }
     }
 }
@@ -956,19 +940,24 @@ internal fun Bubble(
     val sender = if (mine) a.user else authors.sender(m)
     val author = if (mine) t("You") else authors.name(m, sender)
     val background = s.bubbleColor(mine, scheme)
-    val foreground = scheme.onBackground.readableOn(background, background.ink())
+    val standardSent = s.appearance.fixed ||
+        (!s.flag("material") && s["outgoing"].isBlank() && s["accent"].isBlank())
+    val preferredInk = if (mine && standardSent) scheme.onSecondary else scheme.onBackground
+    val foreground = preferredInk.readableOn(background, background.ink())
     val stampColor = foreground.copy(alpha = .76f).readableOn(background, foreground)
     val title = m.str("title").trim()
     val imageFile = m.str("image_file")
     val imageUrl = m.str("image_url")
     val attachments = m.items("attachments")
     val shares = m.items("shares")
+    val inlineTime = text.isNotBlank() && attachments.isEmpty() && shares.isEmpty() &&
+        title.isBlank() && imageFile.isBlank() && imageUrl.isBlank() && m.optJSONObject("quote") == null
     val titleOnly = title.isNotEmpty() && text.isBlank() && imageFile.isBlank() &&
         (imageUrl.isBlank() || !web(imageUrl)) && attachments.isEmpty() && shares.isEmpty() && m.optJSONObject("quote") == null
     val shape = RoundedCornerShape(
-        topStart = 20.dp, topEnd = 20.dp,
-        bottomStart = if (hasButtons) 4.dp else if (mine) 20.dp else 6.dp,
-        bottomEnd = if (hasButtons) 4.dp else if (mine) 6.dp else 20.dp,
+        topStart = 19.dp, topEnd = 19.dp,
+        bottomStart = if (hasButtons) 4.dp else if (mine) 19.dp else 5.dp,
+        bottomEnd = if (hasButtons) 4.dp else if (mine) 5.dp else 19.dp,
     )
     val side = s.metric("message_avatar")
     val showFace = group && LocalConfiguration.current.screenWidthDp >= 286 + side
@@ -980,7 +969,8 @@ internal fun Bubble(
     val stamp: @Composable () -> Unit = {
         MessageStamp(s, a, m, chat, time, mine, stampColor, background)
     }
-    val inset = if (showFace) 8.dp else 26.dp
+    val inset = if (showFace) 8.dp else
+        ((LocalConfiguration.current.screenWidthDp - 2 * s.metric("card_padding")) * .16f).coerceIn(0f, 90f).dp
     Row(
         Modifier.fillMaxWidth().padding(start = if (mine) inset else 0.dp, end = if (mine) 0.dp else inset),
         horizontalArrangement = Arrangement.spacedBy(8.dp, align),
@@ -1004,7 +994,8 @@ internal fun Bubble(
                                 }
                             )
                         }
-                        .padding(horizontal = 13.dp, vertical = 9.dp),
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .padding(start = 13.dp, end = 13.dp, top = 12.dp, bottom = 9.dp),
                 ) {
                     if (group && !mine) {
                         Row(
@@ -1106,7 +1097,7 @@ internal fun Bubble(
                                     LaunchedEffect(imageUrl) {
                                         if (poster == null)
                                             poster =
-                                                runCatching { linkMedia(imageUrl, true, true)?.image }
+                                                runCatching { linkMedia(imageUrl, true, true).image }
                                                     .getOrNull()
                                     }
                                     poster?.let {
@@ -1120,65 +1111,43 @@ internal fun Bubble(
                             }
                             if (text.isNotBlank()) {
                                 if (imageFile.isNotBlank() || imageUrl.isNotBlank()) Spacer(Modifier.height(6.dp))
-                                Formatted(h, text, background = background)
+                                if (inlineTime) StampedText(s.metric("message_footer_gap").dp, stamp) {
+                                    Formatted(h, text, background = background)
+                                } else Formatted(h, text, background = background)
                             }
                             for (f in attachments) Media(h, a, f, false)
                             for (card in shares) ShareCard(h, a, m.id, card)
                         }
                     }
-                    if (!titleOnly) {
+                    if (!titleOnly && !inlineTime) {
                         Box(Modifier.align(Alignment.End).padding(top = s.metric("message_footer_gap").dp)) {
                             stamp()
                         }
                     }
                 }
                 Box(Modifier.offset { IntOffset(tapPos.x.roundToInt(), tapPos.y.roundToInt()) }) {
-                    DropdownMenu(menu, { menu = false }) {
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(LineIcons.Reply, null) },
-                            text = { Text(t("Reply")) },
-                            onClick = {
-                                menu = false
-                                d.reply = m.id
-                                d.save()
-                            },
-                        )
-                        if (text.isNotBlank()) {
-                            DropdownMenuItem(
-                                leadingIcon = { Icon(LineIcons.Copy, null) },
-                                text = { Text(t("Copy")) },
-                                onClick = {
-                                    menu = false
-                                    clipboard.setText(AnnotatedString(text))
-                                },
-                            )
-                            DropdownMenuItem(
-                                leadingIcon = { Icon(LineIcons.Text, null) },
-                                text = { Text(t("Select")) },
-                                onClick = {
-                                    menu = false
-                                    select = true
-                                },
-                            )
+                    TouchMenu(menu, { menu = false }) {
+                        ActionRow("Reply", LineIcons.Reply, sheet = true) {
+                            menu = false
+                            d.reply = m.id
+                            d.save()
                         }
-                        if (editable)
-                            DropdownMenuItem(
-                                leadingIcon = { Icon(LineIcons.Pencil, null) },
-                                text = { Text(t("Edit")) },
-                                onClick = {
-                                    menu = false
-                                    d.startEdit(m)
-                                },
-                            )
+                        if (text.isNotBlank()) {
+                            ActionRow("Copy", LineIcons.Copy, sheet = true) {
+                                menu = false
+                                clipboard.setText(AnnotatedString(text))
+                            }
+                            ActionRow("Select", LineIcons.Text, sheet = true) { menu = false; select = true }
+                        }
+                        if (editable) ActionRow("Edit", LineIcons.Pencil, sheet = true) {
+                            menu = false
+                            d.startEdit(m)
+                        }
                         if (mine || authors.canDeleteBotMessage(m, a.uid))
-                            DropdownMenuItem(
-                                leadingIcon = { Icon(LineIcons.Trash2, null) },
-                                text = { Text(t("Delete")) },
-                                onClick = {
-                                    menu = false
-                                    confirm = true
-                                },
-                            )
+                            ActionRow("Delete", LineIcons.Trash2, sheet = true, danger = true) {
+                                menu = false
+                                confirm = true
+                            }
                     }
                 }
             }

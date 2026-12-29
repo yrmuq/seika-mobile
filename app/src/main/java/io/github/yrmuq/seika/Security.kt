@@ -106,23 +106,21 @@ fun Security(h: Hub) {
     val s = h.config
     var operation by remember { mutableStateOf("") }
     val enable = fingerprint(h, true) { s["biometric"] = "true" }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(t("PIN"), Modifier.weight(1f))
-        Switch(s.hasPin(), { operation = if (it) "create" else "remove" })
+    Panel {
+        SwitchRow("PIN", s.hasPin(), "App lock") { operation = if (it) "create" else "remove" }
+        if (s.hasPin()) {
+            Rule()
+            ActionRow("Change PIN", LineIcons.LockKeyhole) { operation = "change" }
+        }
+        Rule()
+        SwitchRow("Fingerprint", s.hasPin() && s.flag("biometric")) { value ->
+            if (!value) s["biometric"] = ""
+            else if (s.hasPin()) enable() else operation = "fingerprint"
+        }
     }
-    if (s.hasPin()) TextButton({ operation = "change" }) { Text(t("Change PIN")) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(t("Fingerprint"), Modifier.weight(1f))
-        Switch(
-            s.hasPin() && s.flag("biometric"),
-            { value ->
-                if (!value) s["biometric"] = ""
-                else if (s.hasPin()) enable() else operation = "fingerprint"
-            },
-        )
-    }
-    if (s.hasPin())
+    if (s.hasPin()) Panel {
         Choice("Lock after", s["lockAfter"].ifEmpty { "0" }, delays) { s["lockAfter"] = it }
+    }
     if (operation.isNotEmpty()) {
         val action = operation
         Dialog(

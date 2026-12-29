@@ -1,7 +1,6 @@
 package io.github.yrmuq.seika
 
 import android.graphics.Paint
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -13,8 +12,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -26,8 +23,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.emoji2.text.EmojiCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -244,122 +239,111 @@ fun EmojiPickerDialog(
         }
 
     LaunchedEffect(pagerState.currentPage) {
-        val stepPx = with(density) { 40.dp.toPx() }
+        val stepPx = with(density) { 52.dp.toPx() }
         val target = ((pagerState.currentPage - 2).coerceAtLeast(0) * stepPx).toInt()
         tabScrollState.animateScrollTo(target)
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(0.92f).heightIn(min = 340.dp, max = 520.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = colors.surfaceContainerHigh,
-            border = BorderStroke(1.dp, colors.outlineVariant),
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+    TouchSheet(t("Emoji"), onDismiss) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SearchPill(
+                searchQuery,
+                { searchQuery = it },
+                autofocus = false,
+                modifier = Modifier,
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = t("Emoji"),
-                        style =
-                            MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = t("Close"),
-                            modifier = Modifier.size(18.dp),
-                        )
+                searchQuery = ""
+            }
+
+            if (searchQuery.isBlank()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(tabScrollState),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        EmojiCatalog.Categories.forEachIndexed { idx, cat ->
+                            val selected = pagerState.currentPage == idx
+                            Box(
+                                modifier =
+                                    Modifier.size(48.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(
+                                            if (selected) colors.secondaryContainer
+                                            else Color.Transparent
+                                        )
+                                        .clickable {
+                                            scope.launch { pagerState.animateScrollToPage(idx) }
+                                        },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(cat.icon, fontSize = 19.sp)
+                            }
+                        }
                     }
+                    val currentCat = EmojiCatalog.Categories[pagerState.currentPage]
+                    Text(
+                        text = t(currentCat.labelKey),
+                        style =
+                            MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Medium
+                            ),
+                        color = colors.onSurfaceVariant,
+                    )
                 }
+            }
 
-                SearchPill(
-                    searchQuery,
-                    { searchQuery = it },
-                    autofocus = false,
-                    modifier = Modifier,
-                ) {
-                    searchQuery = ""
-                }
-
-                if (searchQuery.isBlank()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(tabScrollState),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+            Box(
+                modifier = Modifier.fillMaxWidth().height(300.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                when {
+                    entries == null ->
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(28.dp),
+                            strokeWidth = 2.5.dp,
+                        )
+                    searchQuery.isNotBlank() && searchResults.isEmpty() ->
+                        Text(
+                            text = t("No emojis found"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    searchQuery.isNotBlank() ->
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 48.dp),
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            EmojiCatalog.Categories.forEachIndexed { idx, cat ->
-                                val selected = pagerState.currentPage == idx
+                            items(searchResults, key = { it.emoji }) { entry ->
                                 Box(
                                     modifier =
-                                        Modifier.size(36.dp)
+                                        Modifier.size(48.dp)
                                             .clip(RoundedCornerShape(9.dp))
-                                            .background(
-                                                if (selected) colors.secondaryContainer
-                                                else Color.Transparent
-                                            )
-                                            .clickable {
-                                                scope.launch { pagerState.animateScrollToPage(idx) }
-                                            },
+                                            .clickable { onSelect(entry.emoji) },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text(cat.icon, fontSize = 19.sp)
+                                    Text(entry.emoji, fontSize = 23.sp)
                                 }
                             }
                         }
-                        val currentCat = EmojiCatalog.Categories[pagerState.currentPage]
-                        Text(
-                            text = t(currentCat.labelKey),
-                            style =
-                                MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Medium
-                                ),
-                            color = colors.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                Box(
-                    modifier = Modifier.fillMaxWidth().height(300.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    when {
-                        entries == null ->
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(28.dp),
-                                strokeWidth = 2.5.dp,
-                            )
-                        searchQuery.isNotBlank() && searchResults.isEmpty() ->
-                            Text(
-                                text = t("No emojis found"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                            )
-                        searchQuery.isNotBlank() ->
+                    else ->
+                        HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) {
+                            pageIdx ->
+                            val pageCat = EmojiCatalog.Categories[pageIdx]
+                            val pageItems = grouped[pageCat.id].orEmpty()
                             LazyVerticalGrid(
-                                columns = GridCells.Adaptive(minSize = 42.dp),
+                                columns = GridCells.Adaptive(minSize = 48.dp),
                                 modifier = Modifier.fillMaxSize(),
                                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                items(searchResults, key = { it.emoji }) { entry ->
+                                items(pageItems, key = { it.emoji }) { entry ->
                                     Box(
                                         modifier =
-                                            Modifier.size(42.dp)
+                                            Modifier.size(48.dp)
                                                 .clip(RoundedCornerShape(9.dp))
                                                 .clickable { onSelect(entry.emoji) },
                                         contentAlignment = Alignment.Center,
@@ -368,31 +352,7 @@ fun EmojiPickerDialog(
                                     }
                                 }
                             }
-                        else ->
-                            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) {
-                                pageIdx ->
-                                val pageCat = EmojiCatalog.Categories[pageIdx]
-                                val pageItems = grouped[pageCat.id].orEmpty()
-                                LazyVerticalGrid(
-                                    columns = GridCells.Adaptive(minSize = 42.dp),
-                                    modifier = Modifier.fillMaxSize(),
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    items(pageItems, key = { it.emoji }) { entry ->
-                                        Box(
-                                            modifier =
-                                                Modifier.size(42.dp)
-                                                    .clip(RoundedCornerShape(9.dp))
-                                                    .clickable { onSelect(entry.emoji) },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(entry.emoji, fontSize = 23.sp)
-                                        }
-                                    }
-                                }
-                            }
-                    }
+                        }
                 }
             }
         }

@@ -13,7 +13,6 @@ import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
 import java.nio.ByteBuffer
-import kotlin.math.roundToInt
 import kotlinx.coroutines.*
 import livekit.org.webrtc.*
 
@@ -30,21 +29,14 @@ val adjustments =
 fun CameraControls(s: Settings) {
     for ((field, label) in adjustments) {
         val start = if (field == "crop") 0 else 100
-        val v = s.number("camera.$field", start)
-        Text(
-            t(label) +
-                " · " +
-                (if (field in listOf("brightness", "temperature")) v - 100 else v) +
-                "%"
-        )
-        Slider(
-            v.toFloat(),
-            { s["camera.$field"] = it.roundToInt().toString() },
-            valueRange = 0f..if (field == "crop") 75f else 200f,
-        )
+        Range(s, "camera.$field", label, start, if (field == "crop") 75 else 200)
+        Rule()
     }
     Toggle(s, "camera.mirror", "Mirror")
-    TextButton({ for (k in adjustments.keys + "mirror") s["camera.$k"] = "" }) { Text(t("Reset")) }
+    Rule()
+    ActionRow("Reset", LineIcons.RotateCcw, link = true) {
+        for (k in adjustments.keys + "mirror") s["camera.$k"] = ""
+    }
 }
 
 data class Adjustment(

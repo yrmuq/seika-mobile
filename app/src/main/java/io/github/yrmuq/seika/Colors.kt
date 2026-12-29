@@ -8,15 +8,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,7 +26,6 @@ import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.Dialog
 
 fun Color.ink() = if (luminance() > .179f) Color.Black else Color.White
 
@@ -65,169 +59,89 @@ internal fun customTheme(s: Settings, base: ColorScheme): ColorScheme {
 @Composable
 internal fun AppearanceSettings(s: Settings) {
     val scheme = MaterialTheme.colorScheme
-    val scale = LocalDensity.current.fontScale
-    Column(Modifier.fillMaxWidth()) {
-        Text(t("Theme"), Modifier.padding(vertical = 8.dp), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionTitle("Theme")
         ThemePicker(s)
-        Spacer(Modifier.height(8.dp))
-        HorizontalDivider(color = scheme.outlineVariant)
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-            val vertical = maxWidth < 296.dp * scale
-            val label: @Composable (Modifier) -> Unit = {
-                Text(t("Preview lines"), it, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            }
-            if (vertical) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    label(Modifier)
-                    PreviewLines(s, Modifier.fillMaxWidth())
+    }
+    Panel {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text(t("Preview lines"), fontWeight = FontWeight.Medium, fontSize = 15.sp)
+            val lines = s.number("preview_lines", 1).coerceIn(1, 4)
+            Row(Modifier.fillMaxWidth().clip(CircleShape).background(scheme.surfaceContainer).selectableGroup()) {
+                for (number in 1..4) {
+                    val active = lines == number
+                    Box(Modifier.weight(1f).heightIn(min = 48.dp)
+                        .selectable(active, role = Role.RadioButton) { s["preview_lines"] = number.toString() }
+                        .padding(horizontal = 2.dp, vertical = 4.dp)
+                        .background(if (active) scheme.secondary else Color.Transparent, CircleShape)
+                        .padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                        Text(number.toString(), color = if (active) scheme.onSecondary else scheme.onSurface,
+                            fontWeight = FontWeight.Medium, fontSize = 15.sp)
+                    }
                 }
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    label(Modifier.weight(1f))
-                    PreviewLines(s, Modifier.width(148.dp * scale))
-                }
             }
-        }
-        HorizontalDivider(color = scheme.outlineVariant)
-        if (!s.appearance.fixed) {
-            val material = s.flag("material")
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                    .toggleable(value = material, role = Role.Switch) { s["material"] = it.toString() },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp),
-            ) {
-                Icon(LineIcons.Palette, null, Modifier.size(19.dp), tint = scheme.onSoftAccent)
-                Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                    Text(t("Material You"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text(t("Android system colors"), fontSize = 12.sp, color = scheme.onSurfaceVariant)
-                }
-                Switch(material, onCheckedChange = null, modifier = Modifier.scale(.85f))
-            }
-            HorizontalDivider(color = scheme.outlineVariant)
-            if (!material) ThemeColors(s)
         }
     }
-}
-
-@Composable
-private fun PreviewLines(s: Settings, modifier: Modifier) {
-    val scheme = MaterialTheme.colorScheme
-    val lines = s.number("preview_lines", 1).coerceIn(1, 4)
-    Row(
-        modifier.border(1.dp, scheme.outlineVariant, MaterialTheme.shapes.small)
-            .padding(4.dp).selectableGroup(),
-    ) {
-        for (number in 1..4) {
-            val active = lines == number
-            Text(
-                number.toString(),
-                Modifier.weight(1f).heightIn(min = 40.dp).clip(MaterialTheme.shapes.extraSmall)
-                    .background(if (active) scheme.softAccent else Color.Transparent)
-                    .selectable(active, role = Role.RadioButton) { s["preview_lines"] = number.toString() }
-                    .wrapContentHeight(Alignment.CenterVertically),
-                textAlign = TextAlign.Center,
-                color = if (active) scheme.onSoftAccent else scheme.onSurfaceVariant,
-                fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
-            )
+    if (s.appearance.fixed) {
+        Text(t("Rose uses a fixed palette. Your colors are saved for the other themes."),
+            Modifier.padding(horizontal = 6.dp), color = scheme.onSurfaceVariant, fontSize = 13.sp)
+    } else {
+        val material = s.flag("material")
+        Panel {
+            SwitchRow("Material You", material, "Android system colors", LineIcons.Palette) {
+                s["material"] = it.toString()
+            }
         }
+        if (!material) Panel { ThemeColors(s) }
     }
 }
 
 @Composable
 private fun ThemePicker(s: Settings) {
     val selected = s.appearance
-    val systemDark = isSystemInDarkTheme()
     val scheme = MaterialTheme.colorScheme
     val scale = LocalDensity.current.fontScale
+    val choices = listOf(Appearance.Light, Appearance.Dark, Appearance.System,
+        Appearance.RoseWhite, Appearance.RoseBlack)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val choices = listOf(Appearance.Light, Appearance.Dark, Appearance.System,
-            Appearance.RoseWhite, Appearance.RoseBlack)
         val rows = when {
             maxWidth >= 500.dp * scale -> listOf(choices)
-            maxWidth >= 260.dp * scale -> listOf(choices.take(3), choices.drop(3))
+            maxWidth >= 276.dp * scale -> listOf(choices.take(3), choices.drop(3))
             else -> choices.chunked(2)
         }
-        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (row in rows) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (row in rows) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (choice in row) {
                     val chosen = selected == choice
-                    val sample = choice.palette(systemDark)
-                    val shape = RoundedCornerShape(14.dp)
-                    Column(
-                        Modifier.weight(1f)
-                            .clip(shape)
-                            .background(if (chosen) scheme.softAccent else lerp(scheme.surface, scheme.onSurface, .05f))
-                            .border(2.dp, if (chosen) scheme.onSoftAccent else Color.Transparent, shape)
-                            .selectable(chosen, role = Role.RadioButton) { s["theme"] = choice.key }
-                            .padding(6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        val split = Brush.linearGradient(
-                            .49f to Appearance.Light.palette(false).surfaceContainer,
-                            .51f to Appearance.Dark.palette(true).surfaceContainer,
-                        )
-                        Box(Modifier.fillMaxWidth().height(45.dp)
-                            .clip(MaterialTheme.shapes.extraSmall)
-                            .then(if (choice == Appearance.System) Modifier.background(split)
-                                else Modifier.background(if (choice.fixed) sample.background else sample.primaryContainer))
-                            .padding(5.dp)) {
-                            if (choice == Appearance.System) {
-                                Icon(LineIcons.Monitor, null, Modifier.align(Alignment.Center), tint = scheme.primary)
-                            } else {
-                                Box(Modifier.fillMaxWidth(.56f).height(14.dp)
-                                    .background(sample.defaultBubble(false), CircleShape))
-                                Box(Modifier.align(Alignment.BottomEnd).fillMaxWidth(.72f).height(14.dp)
-                                    .background(sample.defaultBubble(true), CircleShape))
-                            }
-                            if (chosen) Icon(LineIcons.Check, null,
-                                Modifier.align(Alignment.TopEnd).size(20.dp)
-                                    .background(scheme.onSoftAccent, CircleShape)
-                                    .border(2.dp, scheme.surface, CircleShape).padding(4.dp),
-                                tint = scheme.softAccent)
+                    val sample = choice.palette(false)
+                    val shape = RoundedCornerShape(17.dp)
+                    val (first, second) = when (choice) {
+                        Appearance.System -> Color(0xfff4f7fb) to Color(0xff242528)
+                        Appearance.Dark -> Color(0xff28292d) to sample.secondary
+                        Appearance.RoseWhite -> Color(0xffffe9e8) to Color(0xffe68a86)
+                        Appearance.RoseBlack -> Color(0xff472628) to sample.primary
+                        else -> sample.surface to sample.secondary
+                    }
+                    val split = Brush.linearGradient(.52f to first, .53f to second)
+                    Box(Modifier.weight(1f).heightIn(min = 92.dp).clip(shape)
+                        .background(if (chosen) lerp(scheme.surface, scheme.onSoftAccent, .08f) else scheme.surface)
+                        .border(if (chosen) 2.dp else 1.dp, if (chosen) scheme.onSoftAccent else scheme.outlineVariant, shape)
+                        .selectable(chosen, role = Role.RadioButton) { s["theme"] = choice.key },
+                        contentAlignment = Alignment.Center) {
+                        Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.size(44.dp).background(split, CircleShape)
+                                .border(1.dp, scheme.onSurface.copy(.14f), CircleShape))
+                            Text(t(choice.label), fontSize = 13.sp, lineHeight = 1.25.em,
+                                fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
+                                color = if (chosen) scheme.onSoftAccent else scheme.onSurface)
                         }
-                        Text(t(choice.label), fontSize = 12.sp, lineHeight = 1.25.em,
-                            fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium,
-                            textAlign = TextAlign.Center,
-                            color = if (chosen) scheme.onSoftAccent else scheme.onSurface)
+                        if (chosen) Icon(LineIcons.Check, null,
+                            Modifier.align(Alignment.TopEnd).padding(7.dp).size(18.dp)
+                                .background(scheme.onSoftAccent, CircleShape).padding(3.dp), tint = scheme.softAccent)
                     }
                 }
             }
-        }
-    }
-}
-
-// The landscape from the appearance screen is drawn at its original 760 × 220 scale.
-// Draw it behind the real configured colors so the preview works in every palette.
-internal fun Modifier.landscape(scheme: ColorScheme) = drawWithCache {
-    val paths = listOf(
-        "M0 164 93 71l23 18 42-46 134 107 57-46 57 21 54-41 22 17 70-18 25 7 72-77 21 32 23-19 67 57V220H0Z",
-        "m0 53 33 11 76 41 45-17 72 45 63-4 40 31 54-19 44 14 112-48 38 14 70-47 34 19 79-46V220H0Z",
-        "M0 116q62 6 115 30 33 22 213 25 235 12 432-77v126H0Z",
-        "M0 157H760V220H0Z",
-        "M-5 106q78 9 132 46t121 35L0 202ZM760 127q-60 2-128 36l128 9Z",
-        "M236 193h78m-49 8h125m-26-21h40m-129-7h34m258-3h54M145 211h154M343 166h27",
-        "M391 57q8-2 15 5 5-9 13-9m4-15q5-1 9 4 4-6 10-6m-68 1q5-1 9 4 4-6 10-6",
-    ).map { PathParser().parsePathString(it).toPath() }
-    val ratio = maxOf(size.width / 760f, size.height / 220f)
-    val x = (size.width - 760 * ratio) / 2
-    val y = (size.height - 220 * ratio) / 2
-    val panel = scheme.surface
-    val accent = scheme.onSoftAccent
-    onDrawBehind {
-        withTransform({
-            translate(x, y)
-            scale(ratio, ratio, Offset.Zero)
-        }) {
-            drawCircle(panel, 44f, Offset(553f, 68f), alpha = .8f)
-            drawPath(paths[0], accent, alpha = .15f)
-            drawPath(paths[1], accent, alpha = .22f)
-            drawPath(paths[2], accent, alpha = .23f)
-            drawPath(paths[3], panel, alpha = .6f)
-            drawPath(paths[4], accent, alpha = .45f)
-            drawPath(paths[5], panel, alpha = .6f, style = Stroke(width = 2f))
-            drawPath(paths[6], accent, style = Stroke(width = 2f))
         }
     }
 }
@@ -236,60 +150,62 @@ internal fun Modifier.landscape(scheme: ColorScheme) = drawWithCache {
 private fun ThemeColors(s: Settings) {
     val theme = MaterialTheme.colorScheme
     val fields = listOf(
-        Triple("accent", "Accent", theme.primary),
+        Triple("accent", "Accent", theme.secondary),
         Triple("outgoing", "Messages", s.bubbleColor(true, theme)),
         Triple("incoming", "Replies", s.bubbleColor(false, theme)),
         Triple("attachment", "Attachments", theme.tertiaryContainer),
     )
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         val columns = if (maxWidth >= 280.dp * LocalDensity.current.fontScale) 2 else 1
         Column {
-            HorizontalDivider(color = theme.outlineVariant)
             for (row in fields.chunked(columns)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     for ((key, label, value) in row) {
                         var open by remember(key) { mutableStateOf(false) }
                         Row(
-                            Modifier.weight(1f).heightIn(min = 56.dp).clip(MaterialTheme.shapes.small)
+                            Modifier.weight(1f).heightIn(min = 50.dp).clip(MaterialTheme.shapes.small)
                                 .clickable { open = true }.padding(vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(
-                                Modifier.size(32.dp)
-                                    .border(1.dp, theme.outlineVariant, CircleShape)
-                                    .padding(4.dp).background(value, CircleShape)
-                                    .border(1.dp, theme.outlineVariant, CircleShape),
+                                Modifier.size(24.dp).background(value, CircleShape)
+                                    .border(1.dp, theme.onSurface.copy(.18f), CircleShape),
                             )
-                            Column {
-                                Text(t(label), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                Text("#%06X".format(value.toArgb() and 0xffffff),
-                                    fontSize = 12.sp, color = theme.onSurfaceVariant)
-                            }
+                            Text(t(label), fontWeight = FontWeight.Medium, fontSize = 14.sp)
                         }
                         if (open)
-                            ColorEditor(value, { open = false }) {
+                            ColorEditor(t(label), value, { open = false }) {
                                 s[key] = it.toArgb().toString()
                                 open = false
                             }
                     }
                 }
-                HorizontalDivider(color = theme.outlineVariant)
             }
         }
     }
     TextButton(
         onClick = { fields.forEach { s[it.first] = "" } },
-        contentPadding = PaddingValues(vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        colors = ButtonDefaults.textButtonColors(contentColor = theme.onSoftAccent),
     ) {
         Icon(LineIcons.RotateCcw, null, Modifier.size(16.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(t("Reset colors"))
+        Spacer(Modifier.width(12.dp))
+        Text(t("Reset colors"), fontSize = 15.sp)
     }
 }
 
+internal fun parseHexColor(input: String): Int? {
+    val digits = input.removePrefix("#")
+    if (digits.length != 6 || !digits.all { it in "0123456789abcdefABCDEF" }) return null
+    return digits.toInt(16) or 0xff000000.toInt()
+}
+
+private val palette = listOf(0xff85b3ff, 0xff295ecb, 0xff8861d8, 0xff764543, 0xfff3a4a1,
+    0xff2c2d31, 0xffe7effb, 0xff186e68, 0xff57b89c, 0xffef8b45).map { Color(it) }
+
 @Composable
-private fun ColorEditor(initial: Color, close: () -> Unit, save: (Color) -> Unit) {
+private fun ColorEditor(label: String, initial: Color, close: () -> Unit, save: (Color) -> Unit) {
     val hsv = remember {
         FloatArray(3).also { android.graphics.Color.colorToHSV(initial.toArgb(), it) }
     }
@@ -297,19 +213,37 @@ private fun ColorEditor(initial: Color, close: () -> Unit, save: (Color) -> Unit
     var sat by remember { mutableFloatStateOf(hsv[1]) }
     var light by remember { mutableFloatStateOf(hsv[2]) }
     val sample = Color.hsv(hue, sat, light)
-    Dialog(close) {
-        Surface(shape = RoundedCornerShape(24.dp)) {
-            Column(Modifier.padding(20.dp)) {
-                Box(
-                    Modifier.fillMaxWidth()
-                        .height(54.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(sample),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("#%06X".format(sample.toArgb() and 0xffffff), color = sample.ink())
+    fun hex(color: Color) = "#%06X".format(color.toArgb() and 0xffffff)
+    var code by remember { mutableStateOf(hex(initial)) }
+    var expanded by remember { mutableStateOf(false) }
+    fun setColor(text: String) {
+        code = text
+        val rgb = parseHexColor(text) ?: return
+        android.graphics.Color.colorToHSV(rgb, hsv)
+        hue = hsv[0]
+        sat = hsv[1]
+        light = hsv[2]
+    }
+    TouchSheet(label, close) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(code, { if (it.length <= 7) setColor(it) }, Modifier.weight(1f),
+                    isError = parseHexColor(code) == null, singleLine = true,
+                    shape = RoundedCornerShape(15.dp), label = { Text(t("Color code")) })
+                IconButton({ expanded = !expanded }, Modifier.size(52.dp).background(sample, RoundedCornerShape(14.dp))) {
+                    Icon(LineIcons.Palette, t("Palette"), tint = sample.ink())
                 }
-                Spacer(Modifier.height(12.dp))
+            }
+            FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = 5, horizontalArrangement = Arrangement.SpaceEvenly) {
+                for (color in palette) IconButton({ setColor(hex(color)) }, Modifier.size(48.dp)) {
+                    Box(Modifier.size(34.dp).background(color, CircleShape)
+                        .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(.2f), CircleShape)
+                        .semantics { contentDescription = hex(color) }, contentAlignment = Alignment.Center) {
+                        if (parseHexColor(code) == color.toArgb()) Icon(LineIcons.Check, null, tint = color.ink())
+                    }
+                }
+            }
+            if (expanded) {
                 Canvas(
                     Modifier.fillMaxWidth()
                         .aspectRatio(1.45f)
@@ -321,6 +255,7 @@ private fun ColorEditor(initial: Color, close: () -> Unit, save: (Color) -> Unit
                                 do {
                                     sat = (p.position.x / size.width).coerceIn(0f, 1f)
                                     light = 1f - (p.position.y / size.height).coerceIn(0f, 1f)
+                                    code = hex(Color.hsv(hue, sat, light))
                                     p.consume()
                                     p =
                                         awaitPointerEvent().changes.firstOrNull {
@@ -344,7 +279,7 @@ private fun ColorEditor(initial: Color, close: () -> Unit, save: (Color) -> Unit
                 }
                 Slider(
                     hue,
-                    { hue = it },
+                    { hue = it; code = hex(Color.hsv(hue, sat, light)) },
                     valueRange = 0f..360f,
                     track = {
                         Box(
@@ -359,10 +294,12 @@ private fun ColorEditor(initial: Color, close: () -> Unit, save: (Color) -> Unit
                         )
                     },
                 )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(close) { Text(t("Cancel")) }
-                    Button({ save(sample) }) { Text(t("Save")) }
-                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FilledTonalButton(close, Modifier.weight(1f).heightIn(min = 50.dp)) { Text(t("Cancel")) }
+                val rgb = parseHexColor(code)
+                Button({ if (rgb != null) save(Color(rgb)) }, Modifier.weight(1f).heightIn(min = 50.dp),
+                    enabled = rgb != null) { Text(t("Save")) }
             }
         }
     }

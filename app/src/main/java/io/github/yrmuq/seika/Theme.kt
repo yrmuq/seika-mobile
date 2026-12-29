@@ -5,7 +5,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
@@ -15,7 +14,7 @@ import androidx.compose.ui.unit.*
 internal enum class Appearance(val key: String, val label: String) {
     System("", "System"),
     Light("light", "Light"),
-    Dark("dark", "Dark"),
+    Dark("dark", "Graphite"),
     RoseWhite("rose-white", "Rose White"),
     RoseBlack("rose-black", "Rose Black");
 
@@ -42,7 +41,7 @@ private val light =
         onSecondary = Color.White,
         secondaryContainer = Color(0xffe2edff),
         onSecondaryContainer = Color(0xff1853bc),
-        tertiary = Color(0xff108462),
+        tertiary = Color(0xff008458),
         onTertiary = Color.White,
         tertiaryContainer = Color(0xffedf2f8),
         onTertiaryContainer = Color(0xff162439),
@@ -61,7 +60,7 @@ private val light =
         surfaceBright = Color.White,
         outline = Color(0xff5e6f84),
         outlineVariant = Color(0xffdfe6ee),
-        error = Color(0xffcf3e50),
+        error = Color(0xffc5394b),
         inverseSurface = Color(0xff162439),
         inverseOnSurface = Color.White,
         inversePrimary = Color(0xff85b3ff),
@@ -77,7 +76,7 @@ private val graphite =
         onSecondary = Color(0xff102850),
         secondaryContainer = Color(0xff333943),
         onSecondaryContainer = Color(0xffa6c8ff),
-        tertiary = Color(0xff48d6a1),
+        tertiary = Color(0xff25ce94),
         onTertiary = Color(0xff102c1c),
         tertiaryContainer = Color(0xff2c2d31),
         onTertiaryContainer = Color(0xfff2f2f3),
@@ -96,7 +95,7 @@ private val graphite =
         surfaceBright = Color(0xff333943),
         outline = Color(0xffb4b5bb),
         outlineVariant = Color(0xff3a3b40),
-        error = Color(0xffff7f8e),
+        error = Color(0xffff8793),
         inverseSurface = Color(0xfff2f2f3),
         inverseOnSurface = Color(0xff18191b),
         inversePrimary = Color(0xff175bd5),
@@ -119,7 +118,7 @@ private fun rose(dark: Boolean): ColorScheme {
         primaryContainer = buttons,
         onPrimaryContainer = link,
         secondary = tone(0xfff3a4a1, 0xff764543),
-        onSecondary = ink,
+        onSecondary = if (dark) Color.White else ink,
         secondaryContainer = buttons,
         onSecondaryContainer = link,
         tertiary = tone(0xff15803d, 0xff4ade80),
@@ -140,7 +139,7 @@ private fun rose(dark: Boolean): ColorScheme {
         surfaceBright = if (dark) buttons else page,
         surfaceTint = link,
         outline = muted,
-        outlineVariant = tone(0xffc3adab, 0xff544443),
+        outlineVariant = tone(0xffe4cbc9, 0xff544443),
         error = tone(0xffb3261e, 0xfff2b8b5),
         inverseSurface = ink,
         inverseOnSurface = page,
@@ -162,12 +161,11 @@ internal val ColorScheme.softAccent get() = secondaryContainer
 internal fun ColorScheme.defaultBubble(mine: Boolean) = when (background) {
     light.background -> if (mine) secondary else Color(0xffe7effb)
     graphite.background -> if (mine) Color(0xff295ecb) else surfaceContainer
-    else -> if (mine) secondary else surfaceContainerLow
+    else -> if (mine) secondary else surfaceContainerHigh
 }
 
 internal val ColorScheme.callButton
-    get() = if (background.luminance() < .25f)
-        Color(0xff0a9d60) else Color(0xff008854)
+    get() = Color(0xff09a466)
 internal val ColorScheme.onSoftAccent get() = onSecondaryContainer
 
 @OptIn(ExperimentalTextApi::class)
