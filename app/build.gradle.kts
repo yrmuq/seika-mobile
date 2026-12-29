@@ -88,7 +88,7 @@ dependencies {
     implementation("org.commonmark:commonmark:0.25.0")
     implementation("org.commonmark:commonmark-ext-gfm-strikethrough:0.25.0")
     implementation("org.commonmark:commonmark-ext-gfm-tables:0.25.0")
-    implementation("org.jsoup:jsoup:1.21.2")
+    implementation("org.jsoup:jsoup:1.23.2")
     implementation("androidx.emoji2:emoji2-bundled:1.7.0")
     implementation("net.fellbaum:jemoji:2.1.0") {
         exclude(group = "tools.jackson.core")
@@ -99,7 +99,7 @@ dependencies {
     implementation("org.unifiedpush.android:connector:3.3.6")
     "fullImplementation"("com.google.firebase:firebase-messaging:25.0.1")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20250517")
+    testImplementation("org.json:json:20260719")
 }
 
 configurations.configureEach {
