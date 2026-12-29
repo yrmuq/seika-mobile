@@ -5,6 +5,28 @@ import org.junit.Test
 
 class ScrollTest {
     @Test
+    fun onlyAnIntentionalPullFromTheTopOpensChatSearch() {
+        assertFalse(searchPullReached(100f, open = false, startedAtTop = true))
+        assertFalse(searchPullReached(180f, open = false, startedAtTop = false))
+        assertFalse(searchPullReached(-180f, open = false, startedAtTop = true))
+        assertTrue(searchPullReached(150f, open = false, startedAtTop = true))
+        assertFalse(searchPullReached(30f, open = true, startedAtTop = true))
+        assertTrue(searchPullReached(35f, open = true, startedAtTop = true))
+    }
+
+    @Test
+    fun listStretchIsGentleAtBothEdgesAndBoundedOnTallScreens() {
+        for (height in listOf(360f, 740f, 1200f)) {
+            val maximum = elasticDistance(180f, 180f) / 180f
+            val stretch = chatStretch(maximum, height, 180f)
+            assertEquals(0f, chatStretch(0f, height, 180f))
+            assertTrue(stretch > 0 && stretch <= .02f)
+            assertTrue(stretch * height <= 14.41f)
+            assertEquals(stretch, chatStretch(-maximum, height, 180f))
+        }
+    }
+
+    @Test
     fun reopeningCanRestoreBeyondTheCacheEvenIfTheExactMessageWasDeleted() =
         kotlinx.coroutines.runBlocking {
             val rows = (1..1000).filter { it != 680 }.map { json("id" to it.toString().padStart(4, '0')) }

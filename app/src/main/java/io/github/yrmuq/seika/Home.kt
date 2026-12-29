@@ -4,6 +4,8 @@ import android.Manifest.permission.*
 import androidx.activity.compose.*
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.animation.*
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -17,7 +19,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.*
@@ -26,6 +27,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -177,7 +180,10 @@ internal fun AccountRow(a: Account, size: Int, padding: Dp, edit: () -> Unit) {
 }
 
 @Composable
-fun Home(h: Hub, a: Account, m: MobileModel) {
+fun Home(
+    h: Hub, a: Account, m: MobileModel,
+    lookup: suspend (Int, String) -> List<Obj> = a::directoryEntries,
+) {
     var editAccount by remember(a.key) { mutableStateOf(false) }
     if (editAccount) {
         Preferences(h, a, "General") { editAccount = false }
@@ -186,7 +192,9 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
     val switcher = remember(a.key) { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
         Surface(
-            Modifier.fillMaxSize().then(if (switcher.value || m.find) Modifier.blur(4.dp) else Modifier),
+            Modifier.fillMaxSize()
+                .then(if (switcher.value) Modifier.blur(4.dp) else Modifier)
+                .then(if (m.find) Modifier.clearAndSetSemantics {} else Modifier),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
@@ -194,30 +202,22 @@ fun Home(h: Hub, a: Account, m: MobileModel) {
                 Column { ChatList(h, a, m, switcher) { editAccount = true } }
             }
         }
-        if (m.find) Directory(h, a) { m.find = false }
-    }
-}
-
-@Composable
-private fun SearchPullIndicator(open: Boolean, progress: Float) {
-    if (progress <= 0f) return
-    val scheme = MaterialTheme.colorScheme
-    val ready = progress >= 1f
-    val tone = if (ready) scheme.onSoftAccent else scheme.onSurfaceVariant
-    Box(
-        Modifier.fillMaxWidth().height((62 * progress).dp).clipToBounds(),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(
-            Modifier.requiredHeight(36.dp)
-                .background(if (ready) scheme.softAccent else scheme.surfaceContainer, CircleShape)
-                .padding(horizontal = 15.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        AnimatedVisibility(
+            visible = m.find,
+            enter = fadeIn(tween(230)),
+            exit = fadeOut(tween(265)),
         ) {
-            Icon(if (open) LineIcons.X else LineIcons.Search, null, Modifier.size(17.dp), tint = tone)
-            Text(t(if (open) "Close search" else "Search chats"), fontSize = 14.sp,
-                fontWeight = FontWeight.Bold, color = tone, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // Block taps on the list while the page is moving.
+            Surface(Modifier.fillMaxSize(), color = Color.Black.copy(alpha = .26f)) {}
+            Surface(
+                Modifier.fillMaxSize().animateEnterExit(
+                    enter = slideInVertically(tween(340, easing = FastOutSlowInEasing)) { it },
+                    exit = slideOutVertically(tween(285, easing = FastOutSlowInEasing)) { it },
+                ),
+                color = MaterialTheme.colorScheme.surface,
+            ) {
+                Directory(h, a, lookup) { m.find = false }
+            }
         }
     }
 }
@@ -350,13 +350,18 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel, switcher: MutableState<
                 }
             }
             IconButton(
-                { m.find = true },
+                {
+                    focus.clearFocus()
+                    keyboard?.hide()
+                    m.find = true
+                },
                 colors = IconButtonDefaults.iconButtonColors(contentColor = scheme.onSoftAccent),
             ) {
                 Icon(LineIcons.SquarePen, t("Create"), Modifier.size(23.dp))
             }
         }
     }
+    val pillInset = if (compact) 9.dp else 14.dp
     AnimatedVisibility(
         search,
         enter = expandVertically() + fadeIn(),
@@ -365,7 +370,7 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel, switcher: MutableState<
         SearchPill(
             q,
             { q = it },
-            modifier = Modifier.padding(start = 15.dp, end = 15.dp, top = 2.dp, bottom = 4.dp),
+            modifier = Modifier.padding(horizontal = pillInset).padding(top = 2.dp, bottom = 4.dp),
             placeholder = "Search chats",
             close = ::closeSearch,
         )
@@ -382,14 +387,12 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel, switcher: MutableState<
             categories,
             pages.currentPage,
             pages.currentPage + pages.currentPageOffsetFraction,
-            Modifier.padding(horizontal = if (compact) 9.dp else 14.dp).padding(top = 1.dp, bottom = 5.dp),
+            Modifier.padding(horizontal = pillInset).padding(top = 1.dp, bottom = 5.dp),
             s,
         ) { i ->
             scope.launch { pages.animateScrollToPage(i) }
         }
     }
-    var progress by remember(pages.settledPage, search) { mutableFloatStateOf(0f) }
-    if (picked.isEmpty()) SearchPullIndicator(search, progress)
     // Reserve exactly one heading above the first row on every page, even with custom fonts.
     val measurer = rememberTextMeasurer()
     val headingStyle = LocalTextStyle.current
@@ -431,11 +434,8 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel, switcher: MutableState<
             CompositionLocalProvider(LocalViewConfiguration provides platform) {
                 val listState = rememberLazyListState()
                 LazyColumn(
-                    Modifier.fillMaxSize().stretchChatList(
-                        listState, search,
-                        onTopProgress = { if (page == pages.settledPage) progress = it },
-                    ) {
-                        if (picked.isEmpty()) {
+                    Modifier.fillMaxSize().stretchChatList(listState, search) {
+                        if (picked.isEmpty() && page == pages.settledPage) {
                             if (search) closeSearch() else search = true
                         }
                     },
@@ -718,14 +718,23 @@ private fun ChatRow(
     }
 }
 
+private suspend fun Account.directoryEntries(mode: Int, query: String): List<Obj> {
+    val encoded = URLEncoder.encode(query, "UTF-8")
+    return when (mode) {
+        0 -> list("users?q=$encoded").filter { it.id != uid }
+        1 -> list("chats/discover?q=$encoded")
+        else -> list("bots?include_public=true&q=$encoded")
+    }
+}
+
 @Composable
-fun Directory(h: Hub, a: Account, close: () -> Unit) {
+private fun Directory(
+    h: Hub, a: Account, lookup: suspend (Int, String) -> List<Obj>, close: () -> Unit,
+) {
     var q by remember { mutableStateOf("") }
     var mode by remember { mutableIntStateOf(0) }
     var creating by remember { mutableStateOf("") }
-    var users by remember { mutableStateOf(listOf<Obj>()) }
-    var groups by remember { mutableStateOf(listOf<Obj>()) }
-    var bots by remember { mutableStateOf(listOf<Obj>()) }
+    var matches by remember(mode) { mutableStateOf(emptyList<Obj>()) }
     fun open(chat: Obj) {
         h.reload()
         h.open(chat.id)
@@ -739,16 +748,11 @@ fun Directory(h: Hub, a: Account, close: () -> Unit) {
         Surface(Modifier.fillMaxSize()) { CreateBotPage(h, a) { creating = "" } }
         return
     }
+    BackHandler(onBack = close)
     LaunchedEffect(q, mode) {
         delay(200)
-        val encoded = URLEncoder.encode(q, "UTF-8")
-        runCatching {
-            when (mode) {
-                0 -> users = a.list("users?q=$encoded").filter { it.id != a.uid }
-                1 -> groups = a.list("chats/discover?q=$encoded")
-                else -> bots = a.list("bots?include_public=true&q=$encoded")
-            }
-        }
+        runCatching { lookup(mode, q) }
+            .onSuccess { if (isActive) matches = it }
             .onFailure { if (isActive) h.error = t("Search failed") }
     }
     val tabPos by
@@ -756,63 +760,73 @@ fun Directory(h: Hub, a: Account, close: () -> Unit) {
             mode.toFloat(),
             androidx.compose.animation.core.spring(stiffness = 380f),
         )
-    TouchSheet(t("Compose"), close) {
+    val heading = t("Compose")
+    Column(Modifier.fillMaxSize().semantics { paneTitle = heading }.padding(horizontal = 14.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 4.dp, top = 7.dp, bottom = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(heading, Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            RoundTool(LineIcons.X, "Close", 40, close)
+        }
         SearchPill(q, { q = it }, autofocus = false, modifier = Modifier)
         SegmentedPill(listOf("Direct Chat", "Group", "Bot"), mode, tabPos, Modifier.padding(vertical = 10.dp)) {
             mode = it
             q = ""
         }
-        if (mode == 1)
-            Button({ creating = "group" }, Modifier.fillMaxWidth()) {
-                Icon(LineIcons.Users, null, Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(t("Create group"))
+        LazyColumn(
+            Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(bottom = 18.dp),
+            overscrollEffect = null,
+        ) {
+            if (mode == 1) item {
+                Button({ creating = "group" }, Modifier.fillMaxWidth()) {
+                    Icon(LineIcons.Users, null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(t("Create group"))
+                }
             }
-        if (mode == 2)
-            Button({ creating = "bot" }, Modifier.fillMaxWidth()) {
-                Icon(LineIcons.Bot, null, Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(t("Create bot"))
+            if (mode == 2) item {
+                Button({ creating = "bot" }, Modifier.fillMaxWidth()) {
+                    Icon(LineIcons.Bot, null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(t("Create bot"))
+                }
             }
-        val items =
-            when (mode) {
-                0 -> users
-                1 -> groups
-                else -> bots
-            }
-        for (item in items) {
-            val isGroup = mode == 1
-            val isBot = mode == 2
-            val title =
-                item.str(if (isGroup || isBot) "name" else "display_name").ifBlank { t("Group") }
-            val sub =
-                if (isGroup)
-                    "${item.optInt("member_count")} ${t("members")} · " +
-                        t(if (item.optBoolean("is_private", true)) "Private" else "Public")
-                else "@" + item.str("username")
-            Row(
-                Modifier.fillMaxWidth()
-                    .clickable {
-                        h.task {
-                            when {
-                                isGroup && item.optBoolean("is_member") -> open(item)
-                                isGroup -> open(a.post("chats/${item.id}/join"))
-                                isBot -> open(a.post("bots/${item.id}/open"))
-                                else -> open(a.post("chats/direct", json("peer_user_id" to item.id)))
+            items(matches) { item ->
+                val isGroup = mode == 1
+                val isBot = mode == 2
+                val title =
+                    item.str(if (isGroup || isBot) "name" else "display_name").ifBlank { t("Group") }
+                val sub =
+                    if (isGroup)
+                        "${item.optInt("member_count")} ${t("members")} · " +
+                            t(if (item.optBoolean("is_private", true)) "Private" else "Public")
+                    else "@" + item.str("username")
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable {
+                            h.task {
+                                when {
+                                    isGroup && item.optBoolean("is_member") -> open(item)
+                                    isGroup -> open(a.post("chats/${item.id}/join"))
+                                    isBot -> open(a.post("bots/${item.id}/open"))
+                                    else -> open(a.post("chats/direct", json("peer_user_id" to item.id)))
+                                }
                             }
                         }
+                        .heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Avatar(a, item, title, h.config.metric("people_avatar"))
+                    Column(Modifier.weight(1f)) {
+                        Text(title, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    .heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Avatar(a, item, title, h.config.metric("people_avatar"))
-                Column(Modifier.weight(1f)) {
-                    Text(title, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (isGroup && !item.optBoolean("is_member")) {
-                    Text(t("Join"), color = MaterialTheme.colorScheme.onSoftAccent, fontSize = 13.sp)
+                    if (isGroup && !item.optBoolean("is_member")) {
+                        Text(t("Join"), color = MaterialTheme.colorScheme.onSoftAccent, fontSize = 13.sp)
+                    }
                 }
             }
         }

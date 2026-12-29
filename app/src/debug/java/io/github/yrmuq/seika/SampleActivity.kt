@@ -111,6 +111,13 @@ class SampleActivity : FragmentActivity() {
                     when (screen) {
                         "reference-login" -> Login(h, m)
                         "reference-list" -> AppPages(h, a, m)
+                        "reference-directory" -> Home(h, a, m) { mode, _ ->
+                            listOf(when (mode) {
+                                0 -> json("id" to "1", "display_name" to "Лиза Миронова", "username" to "liza")
+                                1 -> json("id" to "2", "name" to "Студия 12", "member_count" to 3)
+                                else -> json("id" to "3", "name" to "Погода", "username" to "weather")
+                            })
+                        }
                         "reference-call", "reference-stream" -> CallPage(h)
                         "reference-chat", "header" -> Column { Conversation(h, a, "1") }
                         "reference-profile" -> Profile(h, a, h.chats.first { it.id == "1" }) { finish() }

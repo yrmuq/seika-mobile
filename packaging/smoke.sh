@@ -146,12 +146,32 @@ print((x1+x2)//2, y, x1 if sys.argv[2] == "min" else x2, y, 400)
 DRAG
 }
 
+check_directory() {
+    local xml="$RUNNER_TEMP/directory.xml"
+    sleep 1
+    adb shell uiautomator dump /sdcard/directory.xml
+    adb exec-out cat /sdcard/directory.xml > "$xml"
+    python3 - "$xml" "$1" <<'DIRECTORY'
+import re, sys, xml.etree.ElementTree as ET
+nodes = list(ET.parse(sys.argv[1]).iter("node"))
+texts = [n.get("text") for n in nodes]
+assert sys.argv[2] in texts, sys.argv[2]
+title = next(n for n in nodes if n.get("text") == "Написать")
+assert int(re.findall(r"\d+", title.get("bounds"))[1]) < 90
+DIRECTORY
+}
+
 for theme in light dark rose-white rose-black; do
     screens=(list chat)
     if [[ $theme == dark ]]; then screens+=(call stream); fi
+    if [[ $theme == dark || $theme == rose-white ]]; then screens+=(directory); fi
     if [[ $theme == light ]]; then screens+=(profile settings appearance login); fi
     for screen in "${screens[@]}"; do
         name="reference-$screen-$theme"
+        if [[ $screen == directory && $theme == rose-white ]]; then
+            adb shell wm size 350x720
+            adb shell settings put system font_scale 1.15
+        fi
         adb shell am start -S -W -n "$app/io.github.yrmuq.seika.SampleActivity" \
             --es screen "reference-$screen" --es theme "$theme"
         sleep 3
@@ -166,6 +186,7 @@ labels = [node.get(k, "") for node in nodes for k in ("text", "content-desc")]
 required = {
     "list": ["Алексей Волков", "Все", "Группы", "Люди", "Боты", "Студия 12", "Лиза Миронова"],
     "chat": ["Лиза Миронова", "Красота! Поедем пораньше?", "Давай в восемь у метро?", "Отправить"],
+    "directory": ["Создать", "Все", "Группы", "Люди", "Боты"],
     "call": ["Лиза Миронова", "Громкость собеседника", "Другие действия", "Завершить звонок"],
     "stream": ["Лиза Миронова", "Громкость собеседника", "Громкость трансляции", "Скрыть", "Завершить звонок"],
     "profile": ["Профиль", "Лиза Миронова", "@liza"],
@@ -179,7 +200,53 @@ if sys.argv[2] == "chat":
     assert any(node.get("class") == "android.widget.EditText" and
                "Давай в восемь у метро?" in node.get("text", "") for node in nodes)
 VERIFY
-        if [[ $screen == call ]]; then
+        if [[ $screen == directory ]]; then
+            echo "Checking directory size, swipe, close and back"
+            view="$RUNNER_TEMP/directory.xml"
+            tap_label "$RUNNER_TEMP/$name.xml" "Создать"
+            check_directory "Лиза Миронова"
+            adb exec-out screencap -p > "login-reference-compose-$theme.png"
+            tap_label "$view" "Группа"
+            check_directory "Студия 12"
+            tap_label "$view" "Бот"
+            check_directory "Погода"
+            adb shell input swipe 180 55 180 640 420
+            check_directory "Погода"
+            adb exec-out screencap -p > "login-reference-bot-$theme.png"
+            tap_label "$view" "Закрыть"
+            sleep 1
+            adb shell uiautomator dump /sdcard/closed.xml
+            adb exec-out cat /sdcard/closed.xml > "$RUNNER_TEMP/closed.xml"
+            tap_label "$RUNNER_TEMP/closed.xml" "Создать"
+            check_directory "Лиза Миронова"
+            adb shell input keyevent BACK
+            sleep 1
+            adb shell uiautomator dump /sdcard/back.xml
+            adb exec-out cat /sdcard/back.xml > "$RUNNER_TEMP/back.xml"
+            grep -q 'Алексей Волков' "$RUNNER_TEMP/back.xml"
+            tap_label "$RUNNER_TEMP/back.xml" "Люди"
+            sleep 1
+            adb shell uiautomator dump /sdcard/tab.xml
+            adb exec-out cat /sdcard/tab.xml > "$RUNNER_TEMP/tab.xml"
+            grep -q 'Лиза Миронова' "$RUNNER_TEMP/tab.xml"
+            adb exec-out screencap -p > "login-reference-people-$theme.png"
+            echo "Checking short and deliberate top pulls"
+            adb shell input swipe 195 280 195 390 410
+            sleep 1
+            adb shell uiautomator dump /sdcard/short.xml
+            adb exec-out cat /sdcard/short.xml > "$RUNNER_TEMP/short.xml"
+            if grep -q 'android.widget.EditText' "$RUNNER_TEMP/short.xml"; then exit 1; fi
+            adb shell input swipe 195 280 195 540 520
+            sleep 1
+            adb shell uiautomator dump /sdcard/pulled.xml
+            adb exec-out cat /sdcard/pulled.xml > "$RUNNER_TEMP/pulled.xml"
+            grep -q 'android.widget.EditText' "$RUNNER_TEMP/pulled.xml"
+            adb exec-out screencap -p > "login-reference-search-$theme.png"
+            if [[ $theme == rose-white ]]; then
+                adb shell wm size 390x892
+                adb shell settings put system font_scale 1.0
+            fi
+        elif [[ $screen == call ]]; then
             tap_label "$RUNNER_TEMP/$name.xml" "Громкость собеседника"
             read_call "100%"
             adb exec-out screencap -p > login-reference-volume-dark.png

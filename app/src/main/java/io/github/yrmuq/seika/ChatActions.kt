@@ -8,6 +8,7 @@ import kotlinx.coroutines.sync.withLock
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -120,7 +121,12 @@ internal fun SegmentedPill(
                 Text(
                     t(label),
                     Modifier.weight(1f)
-                        .selectable(active, role = Role.Tab) { onSelect(i) }
+                        .selectable(
+                            selected = active,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            role = Role.Tab,
+                        ) { onSelect(i) }
                         .heightIn(min = s.metric("tabs_height").coerceAtLeast(48).dp)
                         .wrapContentHeight(Alignment.CenterVertically),
                     fontSize = font,
@@ -158,7 +164,7 @@ internal fun SearchPill(
     val font = (s.metric("tab") + 2).sp
     val chatSearch = placeholder == "Search chats"
     val appearance = s.appearance
-    val shape = if (chatSearch) RoundedCornerShape(11.dp) else CircleShape
+    val shape = CircleShape
     val background = if (chatSearch && !appearance.fixed) scheme.surface else scheme.surfaceContainer
     BasicTextField(
         value,

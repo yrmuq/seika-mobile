@@ -15,7 +15,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
-import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlinx.coroutines.*
@@ -91,33 +90,47 @@ internal fun atScrollEdge(
 internal fun releaseAtEdge(pull: Float, velocity: Float, atEdge: Boolean) =
     atEdge && pull != 0f && pull * velocity >= 0f
 
+internal fun searchPullReached(pullDp: Float, open: Boolean, startedAtTop: Boolean) =
+    if (open) pullDp >= 32f else startedAtTop && pullDp >= 150f
+
+// Cap the extra height on tall screens as well as limiting the relative stretch.
+internal fun chatStretch(fraction: Float, height: Float, limit: Float) =
+    abs(fraction) * minOf(.04f, .16f * limit / height.coerceAtLeast(1f))
+
 private class EdgePull(
     private val scope: CoroutineScope,
     val limit: Float,
     val atEdge: (Float) -> Boolean,
-    val onDrag: (Float) -> Unit,
-    val onPull: (Float) -> Unit,
+    val chatList: Boolean,
+    val onPull: (Float, Boolean) -> Unit,
 ) : NestedScrollConnection {
     var pull by mutableFloatStateOf(0f)
         private set
 
     private var rebound: Job? = null
+    private var startedAtTop: Boolean? = null
 
     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
         if (source != NestedScrollSource.UserInput || available.y == 0f) return Offset.Zero
+        if (startedAtTop == null) startedAtTop = available.y > 0f && atEdge(available.y)
         if (pull == 0f && rebound?.isActive != true) return Offset.Zero
         // A new gesture must not pay back a previous gesture's bounce.
         if (rebound?.isActive == true || !atEdge(pull)) {
             rebound?.cancel()
             pull = 0f
-            onDrag(0f)
             return Offset.Zero
         }
         // Unwind first. Any distance past zero belongs to the list again.
         if (pull * available.y >= 0f) return Offset.Zero
-        val used = if (abs(available.y) < abs(pull)) available.y else -pull
-        pull += used
-        onDrag(pull)
+        val unwind = if (chatList) 5f else 1f
+        val used = if (abs(available.y) * unwind < abs(pull)) {
+            pull += available.y * unwind
+            available.y
+        } else {
+            val remaining = -pull / unwind
+            pull = 0f
+            remaining
+        }
         return Offset(0f, used)
     }
 
@@ -129,15 +142,15 @@ private class EdgePull(
         if (source != NestedScrollSource.UserInput || !atEdge(available.y)) return Offset.Zero
         rebound?.cancel()
         pull = (pull + available.y).coerceIn(-limit, limit)
-        onDrag(pull)
         return Offset(0f, available.y)
     }
 
     override suspend fun onPreFling(available: Velocity): Velocity {
-        onDrag(0f)
+        val fromTop = startedAtTop == true
+        startedAtTop = null
         if (pull == 0f || rebound?.isActive == true) return Velocity.Zero
         val outward = releaseAtEdge(pull, available.y, atEdge(pull))
-        if (outward) onPull(pull)
+        if (outward) onPull(pull, fromTop)
         release(pull)
         return if (outward) Velocity(0f, available.y) else Velocity.Zero
     }
@@ -145,19 +158,19 @@ private class EdgePull(
     override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
         val kick = flingPull(available.y, limit)
         if (kick == 0f || pull != 0f || !atEdge(available.y)) return Velocity.Zero
-        release(kick, true)
+        release(if (chatList) kick * .5f else kick, true)
         return Velocity(0f, available.y)
     }
 
     private fun release(start: Float, kick: Boolean = false) {
         rebound?.cancel()
         rebound = scope.launch {
-            if (kick) animate(0f, start, animationSpec = tween(74)) { value, _ -> pull = value }
-            animate(start, 0f, animationSpec = spring(dampingRatio = .77f, stiffness = 305f)) {
-                value,
-                _ ->
+            if (kick) animate(0f, start, animationSpec = tween(if (chatList) 110 else 74)) { value, _ ->
                 pull = value
             }
+            val settle = if (chatList) spring<Float>(dampingRatio = 1f, stiffness = 220f)
+                else spring(dampingRatio = .77f, stiffness = 305f)
+            animate(start, 0f, animationSpec = settle) { value, _ -> pull = value }
             pull = 0f
         }
     }
@@ -174,20 +187,20 @@ internal fun Modifier.stretchChatList(
     state: ScrollableState? = null,
     searchOpen: Boolean = false,
     reverseLayout: Boolean = false,
-    onTopProgress: ((Float) -> Unit)? = null,
     onTopPull: (() -> Unit)? = null,
 ): Modifier {
     val scope = rememberCoroutineScope()
-    val limit = with(LocalDensity.current) { 140.dp.toPx() }
+    val list = state as? LazyListState
+    val density = LocalDensity.current.density
+    val limit = density * if (list != null) 180f else 140f
     val callback by rememberUpdatedState(onTopPull)
-    val progress by rememberUpdatedState(onTopProgress)
-    val threshold by rememberUpdatedState(limit * if (searchOpen) .23f else .68f)
+    val open by rememberUpdatedState(searchOpen)
     val edge =
         remember(scope, state, limit, reverseLayout) {
             EdgePull(
                 scope,
                 limit,
-                onDrag = { amount -> progress?.invoke((amount / threshold).coerceIn(0f, 1f)) },
+                chatList = list != null,
                 atEdge = { delta ->
                     atScrollEdge(
                         delta,
@@ -196,9 +209,10 @@ internal fun Modifier.stretchChatList(
                         state?.canScrollBackward == true,
                     )
                 },
-            ) { amount -> if (amount >= threshold) callback?.invoke() }
+            ) { amount, fromTop ->
+                if (searchPullReached(amount / density, open, fromTop)) callback?.invoke()
+            }
         }
-    val list = state as? LazyListState
     return clipToBounds().nestedScroll(edge).graphicsLayer {
         val fraction = elasticDistance(edge.pull, limit) / limit
         // A short list ends at its last row, not at the far edge of the viewport.
@@ -217,7 +231,12 @@ internal fun Modifier.stretchChatList(
                 else 0f
             }
         transformOrigin = TransformOrigin(.5f, pivot)
-        scaleY = 1f + .16f * abs(fraction)
-        translationY = fraction * limit * .18f
+        if (list != null) {
+            scaleY = 1f + chatStretch(fraction, size.height, limit)
+            translationY = fraction * limit * .07f
+        } else {
+            scaleY = 1f + .16f * abs(fraction)
+            translationY = fraction * limit * .18f
+        }
     }
 }
