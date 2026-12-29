@@ -267,7 +267,7 @@ class Calls(val hub: Hub) {
                     }
                 callTimeout(40000) { r.connect(url, details.getString("livekit_token")) }
                 checkNotNull(r.e2eeManager).dataChannelEncryptionEnabled = true
-                val name = incoming?.name ?: chatInfo?.title(a.uid) ?: "Seika"
+                val name = incoming?.name ?: chatInfo?.title(a.uid) ?: hub.app.seikaLabel
                 phone = hub.task {
                     val attr =
                         CallAttributesCompat(

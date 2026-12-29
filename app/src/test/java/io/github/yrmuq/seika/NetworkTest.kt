@@ -56,6 +56,7 @@ class NetworkTest {
     fun errorsDistinguishFilesAndNetworkFailuresWithoutShowingPrivateData() {
         val failures = mapOf(
             IOException("private") to 1002,
+            LocalAccessRequired() to 1009,
             FileNotFoundException("private") to 1005,
             LocalFileFailure(IOException("private")) to 1005,
             UnknownHostException("private") to 1006,

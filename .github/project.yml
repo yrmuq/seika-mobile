@@ -1,11 +1,20 @@
-# shortcut: use the generic contract until shared Android supports separate ARM64 Full and FOSS packages.
-profile: library
+profile: android
 name: Seika
 id: io.github.yrmuq.seika
 ecosystem: gradle
-architectures: [x86_64, aarch64]
+architectures: [universal]
 formats: [apk]
 versions: [VERSION]
+version_status: true
+android:
+  activity: .Main
+  flavors: [full, foss]
+  dev:
+    alias: seika-dev
+    certificate: 9a2d9eb8127447dd32b733ff58e3767ccfae6dde8c862e9f6c190d2cda5e768e
+  release:
+    alias: seika-release
+    certificate: 73a91011fece6b9a591ed7ae0c63fe0c09926ff7011dbc1a00a1c30b11bf3da4
 inputs:
   - gradle/wrapper/gradle-wrapper.properties
   - gradle/wrapper/gradle-wrapper.jar
@@ -15,9 +24,12 @@ inputs:
   - app/build.gradle.kts
   - app/src/main/AndroidManifest.xml
   - app/src/full/AndroidManifest.xml
+  - app/src/debug/AndroidManifest.xml
   - packaging/apk.sh
+  - packaging/check.sh
   - packaging/smoke.sh
+  - packaging/verify.sh
 commands:
-  check: ./gradlew :app:testFullDebugUnitTest
-  apk: sh packaging/apk.sh
-assets: [Seika-arm64-v8a.apk]
+  check: bash packaging/check.sh
+  apk: bash packaging/apk.sh
+  test: bash packaging/verify.sh

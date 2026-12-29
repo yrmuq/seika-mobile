@@ -10,6 +10,7 @@ SEIKA-MOB-1005 | A local file operation failed.
 SEIKA-MOB-1006 | The server hostname could not be resolved.
 SEIKA-MOB-1007 | The secure connection or certificate check failed.
 SEIKA-MOB-1008 | The connection timed out.
+SEIKA-MOB-1009 | Android local network access is missing or revoked. Allow it in General or in Android app permissions to reach private addresses.
 SEIKA-MOB-1101 | Android could not start or promote the foreground service.
 SEIKA-MOB-1102 | UnifiedPush has no available distributor.
 SEIKA-MOB-1103 | The distributor or Firebase could not register this installation.

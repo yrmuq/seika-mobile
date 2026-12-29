@@ -1,0 +1,12 @@
+name: Validate infrastructure
+on:
+  push:
+    branches: [main, dev]
+    paths: [.github/**, renovate.json, .trivyignore.yaml]
+  pull_request:
+    paths: [.github/**, renovate.json, .trivyignore.yaml]
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  validate:
+    uses: yrmuq/.github/.github/workflows/validate.yml@main

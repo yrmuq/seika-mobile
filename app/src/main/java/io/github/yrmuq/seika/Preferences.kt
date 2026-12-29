@@ -327,7 +327,7 @@ fun Preferences(h: Hub, a: Account, initialTab: String = "", close: () -> Unit) 
                         SectionTitle("Notification example")
                         Panel {
                             val level = s.number(privacy, 0)
-                            val sender = if (level == 2) "Seika" else t("Sender")
+                            val sender = if (level == 2) ctx.seikaLabel else t("Sender")
                             val left = s["notification_style"] == "b"
                             @Composable fun SenderIcon() {
                                 if (level == 2) Image(androidx.compose.ui.res.painterResource(R.drawable.seika),
@@ -389,7 +389,7 @@ fun Preferences(h: Hub, a: Account, initialTab: String = "", close: () -> Unit) 
                         Column(Modifier.fillMaxWidth().padding(vertical = 14.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val app = ctx.applicationInfo.loadLabel(ctx.packageManager).toString()
+                            val app = ctx.seikaLabel
                             Image(androidx.compose.ui.res.painterResource(R.drawable.seika), app,
                                 Modifier.size(94.dp).clip(CircleShape).clickable {
                                     val now = android.os.SystemClock.elapsedRealtime()

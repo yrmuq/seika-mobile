@@ -19,6 +19,15 @@ import kotlinx.coroutines.flow.first
 private val Context.settingsStore by preferencesDataStore("preferences")
 private var strings by mutableStateOf(emptyMap<String, String>())
 
+internal val Context.seikaLabel get() = applicationInfo.loadLabel(packageManager).toString()
+
+private val placeholder = Regex("""\{[a-zA-Z0-9_]+}|%(?:[0-9]+[$])?[a-zA-Z]""")
+
+internal fun localizedValue(original: String, translation: String): String {
+    fun markers(text: String) = placeholder.findAll(text).map { it.value }.sorted().toList()
+    return if (translation.isNotBlank() && markers(original) == markers(translation)) translation else original
+}
+
 fun t(english: String) = strings[english] ?: english
 
 fun language(context: Context, lang: String) {
@@ -38,7 +47,7 @@ fun language(context: Context, lang: String) {
                                         items[2].isBlank()
                                 )
                                     null
-                                else items[1] to items[2]
+                                else items[1] to localizedValue(items[1], items[2])
                             }
                             .toMap()
                     }

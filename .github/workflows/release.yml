@@ -1,21 +1,27 @@
-name: Android release readiness
+name: Android release
 on:
   schedule:
     - cron: "0 17 * * 5"
   workflow_dispatch:
-permissions:
-  contents: read
+    inputs:
+      bump:
+        type: choice
+        description: Release increment
+        options: [major, minor, patch]
+        required: true
+      fixes_only:
+        description: Confirm that a manual patch contains only fixes
+        type: boolean
+        default: false
+permissions: {}
 jobs:
-  check:
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          java-version: '21'
-          distribution: temurin
-      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
-      - run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
-      - run: ./gradlew :app:testFullReleaseUnitTest :app:testFossReleaseUnitTest
+  release:
+    if: github.ref == 'refs/heads/main'
+    permissions: {contents: write, actions: write, pull-requests: read}
+    uses: yrmuq/.github/.github/workflows/release.yml@main
+    with:
+      bump: ${{ github.event_name == 'schedule' && 'patch' || inputs.bump }}
+      fixes_only: ${{ inputs.fixes_only || false }}
+    secrets:
+      ANDROID_STORE: ${{ secrets.SEIKA_ANDROID_RELEASE_KEYSTORE }}
+      ANDROID_PASSWORD: ${{ secrets.SEIKA_ANDROID_RELEASE_PASSWORD }}

@@ -1,0 +1,29 @@
+name: Recover Android distribution
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [investigate, cancel]
+        required: true
+      tag:
+        type: string
+        description: Published tag to investigate
+      reservation:
+        type: string
+        description: Draft release ID to cancel
+      commit:
+        type: string
+        description: Reserved commit SHA to cancel
+permissions: {}
+jobs:
+  recover:
+    if: github.ref == 'refs/heads/main'
+    permissions: {contents: write, actions: read}
+    uses: yrmuq/.github/.github/workflows/recover.yml@main
+    with:
+      android: true
+      action: ${{ inputs.action }}
+      tag: ${{ inputs.tag }}
+      reservation: ${{ inputs.reservation }}
+      commit: ${{ inputs.commit }}

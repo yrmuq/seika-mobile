@@ -187,6 +187,16 @@ class ClientTest {
     }
 
     @Test
+    fun translationKeepsTheInstalledApplicationName() {
+        val text = "Sign in to {app}"
+        assertEquals("Вход в Seika dev", localizedValue(text, "Вход в {app}").replace("{app}", "Seika dev"))
+        for (invalid in listOf("", "Вход", "Вход в {name}", "Вход в {app} {app}")) {
+            assertEquals(text, localizedValue(text, invalid))
+        }
+        assertEquals("%1\$s", localizedValue("%1\$s", "%1\$d"))
+    }
+
+    @Test
     fun catalogs() {
         fun read(name: String) =
             File("../languages/$name.ini")

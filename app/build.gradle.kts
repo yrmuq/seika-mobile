@@ -12,9 +12,9 @@ android {
         manifestPlaceholders["appLabel"] = "Seika"
         minSdk = 34
         targetSdk = 37
-        versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toInt() ?: 1
+        versionCode = providers.environmentVariable("CODE").orNull?.toInt() ?: 1
         versionName = rootProject.file("VERSION").readText().trim()
-        ndk { abiFilters += providers.gradleProperty("abi").getOrElse("arm64-v8a") }
+        ndk { abiFilters += providers.gradleProperty("abi").getOrElse("arm64-v8a").split(",") }
     }
     flavorDimensions += "services"
     productFlavors {

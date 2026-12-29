@@ -462,15 +462,15 @@ fun Login(h: Hub, m: MobileModel) {
         ) {
             Image(
                 androidx.compose.ui.res.painterResource(R.drawable.seika),
-                h.app.applicationInfo.loadLabel(h.app.packageManager).toString(),
+                h.app.seikaLabel,
                 Modifier.size(if (adding) 94.dp else 50.dp),
             )
             Text(
                 t(when {
                     step != null -> "Verification"
                     register -> if (adding) "Create account" else "Registration"
-                    else -> "Sign in to Seika"
-                }),
+                    else -> "Sign in to {app}"
+                }).replace("{app}", h.app.seikaLabel),
                 fontSize = 25.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Start,

@@ -35,6 +35,9 @@ internal fun localAddress(ip: InetAddress): Boolean =
 
 internal class LocalAccessRequired : UnknownHostException()
 
+internal fun localAccessError() =
+    "[SEIKA-MOB-1009] " + t("Local servers are unavailable. Allow local network access in Settings → General. Public servers still work.")
+
 internal fun allowedRoutes(addresses: List<InetAddress>, missing: Boolean): List<InetAddress> {
     if (!missing) return addresses
     return addresses.filterNot(::localAddress).ifEmpty { throw LocalAccessRequired() }
@@ -64,7 +67,7 @@ internal fun LocalAccessPrompt(h: Hub) {
     val request = rememberLauncherForActivityResult(RequestPermission()) { granted ->
         h.config["lan.denied"] = if (granted) "" else "true"
         if (granted) h.networkChanged()
-        else h.error = t("Check local network access in Settings")
+        else h.error = localAccessError()
     }
     if (!h.offerLocalAccess || !h.visible || !needsLocalAccess(h.app)) return
     AlertDialog(
@@ -97,6 +100,7 @@ internal fun LocalNetworkAccess(h: Hub, enabled: Boolean = true, preference: Boo
 
     val request = rememberLauncherForActivityResult(RequestPermission()) { granted ->
         denied = !granted
+        if (!granted) h.error = localAccessError()
         h.config["lan.denied"] = if (granted) "" else "true"
         h.config["lan.dismissed"] = if (granted) "" else "true"
         refresh()

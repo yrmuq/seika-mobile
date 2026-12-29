@@ -267,7 +267,7 @@ fun CallPage(h: Hub) {
                 }
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             if (r != null && track != null) LiveVideo(r, track)
-            else Text(chat?.title(a.uid) ?: "Seika", color = Color.White)
+            else Text(chat?.title(a.uid) ?: h.app.seikaLabel, color = Color.White)
         }
         return
     }
