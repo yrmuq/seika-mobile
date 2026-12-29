@@ -49,7 +49,6 @@ internal fun FragmentActivity.SystemBars(background: Color) {
 }
 
 class Main : FragmentActivity() {
-    private var awaySince: Long? = null
     private var pending by mutableStateOf<Intent?>(null)
 
     override fun onNewIntent(intent: Intent) {
@@ -62,6 +61,8 @@ class Main : FragmentActivity() {
         enableEdgeToEdge()
         if (savedInstanceState == null) pending = intent
         val h = hub
+        checkDelay()
+        h.calls.pip = isInPictureInPictureMode
         setContent {
             val s = h.config
             val model: MobileModel = viewModel()
@@ -109,8 +110,27 @@ class Main : FragmentActivity() {
                 if (!h.ready || h.locked && pending?.action !in listOf("ring", "answer"))
                     return@LaunchedEffect
                 val i = pending
-                pending = null
                 val a = h.accounts.find { it.key == i?.getStringExtra("account") }
+                if (i != null && a != null && i.getStringExtra("nonce") == h.nonce &&
+                    (i.action == "answer" || i.action == "ring")
+                ) {
+                    val inc = h.alerts.selectIncoming(a, i.getStringExtra("chat").orEmpty(),
+                        i.getStringExtra("call").orEmpty(), i.getLongExtra("offered_at", -1L))
+                    if (pending !== i) return@LaunchedEffect
+                    pending = null
+                    if (inc != null && i.action == "answer") {
+                        mic {
+                            if (h.alerts.isRinging(inc)) {
+                                model.adding = false
+                                model.settings = false
+                                model.find = false
+                                h.calls.begin(a, inc.chat, inc)
+                            }
+                        }
+                    }
+                    return@LaunchedEffect
+                }
+                pending = null
                 if (i != null && a != null && i.getStringExtra("nonce") == h.nonce) {
                     val id = i.getStringExtra("chat").orEmpty()
                     if (a !== h.active) h.choose(a)
@@ -119,12 +139,6 @@ class Main : FragmentActivity() {
                     model.settings = false
                     model.find = false
                     h.calls.minimized = false
-                    if (i.action == "answer")
-                        h.incoming
-                            ?.takeIf { it.account === a && it.call == i.getStringExtra("call") }
-                            ?.let { inc ->
-                                mic { if (h.incoming === inc) h.calls.begin(a, id, inc) }
-                            }
                 }
             }
             SeikaTheme(s) {
@@ -141,6 +155,7 @@ class Main : FragmentActivity() {
                                 !h.ready ->
                                     CircularProgressIndicator(Modifier.align(Alignment.Center))
                                 c.owner != null && (!c.minimized || c.pip) -> CallPage(h)
+                                c.pip -> Text(t("Call ended"), Modifier.align(Alignment.Center))
                                 h.incoming != null -> Spacer(Modifier.fillMaxSize())
                                 h.locked -> Unlock(h)
                                 else ->
@@ -149,19 +164,22 @@ class Main : FragmentActivity() {
                                             !model.adding && !model.settings && !model.find
                                         if (c.owner != null && !inCallChat) ReturnToCall(h, a)
                                         if (a == null) Login(h, model)
-                                        else key(a.key) { AppPages(h, a, model) }
+                                        else key(a.key) {
+                                            if (!model.adding && !model.settings) LocalAccessPrompt(h)
+                                            AppPages(h, a, model)
+                                        }
                                     }
                             }
                             if (!c.pip)
                                 h.incoming?.let { inc ->
                                     AlertDialog(
                                         onDismissRequest = {},
-                                        title = { Text(inc.name) },
+                                        title = { Text(h.alerts.callerTitle(inc)) },
                                         text = { Text(t("Incoming call")) },
                                         confirmButton = {
                                             Button({
                                                 mic {
-                                                    if (h.incoming === inc)
+                                                    if (h.alerts.isRinging(inc))
                                                         c.begin(inc.account, inc.chat, inc)
                                                 }
                                             }) {
@@ -199,12 +217,11 @@ class Main : FragmentActivity() {
     }
 
     private fun checkDelay() {
-        val at = awaySince ?: return
         if (
             hub.config.hasPin() &&
-                lockDue(
+                hub.lockTimer.due(
                     hub.config.number("lockAfter", 0),
-                    android.os.SystemClock.elapsedRealtime() - at,
+                    android.os.SystemClock.elapsedRealtime(),
                 )
         )
             hub.locked = true
@@ -218,8 +235,9 @@ class Main : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         checkDelay()
-        awaySince = null
+        hub.lockTimer.returned()
         hub.visible = true
+        if (hub.ready) hub.resumeLocalAccess()
         hub.calls.foreground = true
         hub.calls.screenLocked(getSystemService(KeyguardManager::class.java).isKeyguardLocked)
         hub.background()
@@ -227,7 +245,7 @@ class Main : FragmentActivity() {
 
     override fun onPause() {
         if (isInPictureInPictureMode || hub.calls.owner != null)
-            awaySince = android.os.SystemClock.elapsedRealtime()
+            hub.lockTimer.leave(android.os.SystemClock.elapsedRealtime())
         hub.visible = false
         super.onPause()
     }
@@ -236,7 +254,7 @@ class Main : FragmentActivity() {
         hub.calls.foreground = false
         hub.calls.subscribe()
         if (!isChangingConfigurations) {
-            if (awaySince == null) awaySince = android.os.SystemClock.elapsedRealtime()
+            hub.lockTimer.leave(android.os.SystemClock.elapsedRealtime())
             checkDelay()
             hub.recorder.stop()
         }
@@ -259,7 +277,7 @@ fun permission(name: String): ((() -> Unit) -> Unit) {
     var callback by remember { mutableStateOf<(() -> Unit)?>(null) }
     val request =
         rememberLauncherForActivityResult(RequestPermission()) { ok ->
-            if (ok) callback?.invoke() else ctx.hub.error = t("Permission denied")
+            if (ok) callback?.invoke() else ctx.hub.error = "[SEIKA-MOB-1407] " + t("Permission denied")
             callback = null
         }
     return { action ->

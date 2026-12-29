@@ -201,6 +201,7 @@ class ClientTest {
         val en = read("English")
         assertTrue(en.size > 120)
         assertEquals(en.size, en.distinctBy { it.first() }.size)
+        assertEquals(en.size, en.distinctBy { it.last() }.size)
         assertEquals(en, read("Russian"))
     }
 }

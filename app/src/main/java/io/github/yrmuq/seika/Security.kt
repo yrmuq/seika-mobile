@@ -37,6 +37,24 @@ val delays =
 
 fun lockDue(seconds: Int, awayMs: Long) = seconds == 0 || awayMs >= seconds.toLong() * 1000
 
+// Keep the first departure time across screen recreation, including an ongoing call in PiP.
+internal class LockTimer {
+    private var awaySince: Long? = null
+
+    fun leave(now: Long) {
+        if (awaySince == null) awaySince = now
+    }
+
+    fun due(seconds: Int, now: Long): Boolean {
+        val since = awaySince ?: return false
+        return since > now || lockDue(seconds, now - since)
+    }
+
+    fun returned() {
+        awaySince = null
+    }
+}
+
 private const val STRONG = BiometricManager.Authenticators.BIOMETRIC_STRONG
 
 @Composable
@@ -94,9 +112,9 @@ private fun fingerprint(h: Hub, setup: Boolean, success: () -> Unit): () -> Unit
                                 )
                         )
                     }
-                        .onFailure { h.error = t("Biometrics unavailable") }
-                } else h.error = t("Biometrics unavailable")
-            else -> h.error = t("Biometrics unavailable")
+                        .onFailure { h.error = "[SEIKA-MOB-1406] " + t("Biometrics unavailable") }
+                } else h.error = "[SEIKA-MOB-1406] " + t("Biometrics unavailable")
+            else -> h.error = "[SEIKA-MOB-1406] " + t("Biometrics unavailable")
         }
     }
 }

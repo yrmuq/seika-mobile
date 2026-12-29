@@ -196,10 +196,8 @@ class Listening(val h: Hub) : SensorEventListener {
     fun play(a: Account, f: Obj, rest: List<Obj> = emptyList(), from: Float = 0f) {
         val id = f.id.ifEmpty { f.str("local") }
         if (playing == id) {
-            player?.let {
-                if (it.isPlaying) it.pause() else it.start()
-                paused = !it.isPlaying
-            }
+            paused = !paused
+            if (paused) player?.pause() else startPlayback()
             return
         }
         stop()
@@ -221,12 +219,12 @@ class Listening(val h: Hub) : SensorEventListener {
                 player = p
                 if (pending > 0f) seek(pending)
                 p.setOnCompletionListener {
+                    if (player !== p) return@setOnCompletionListener
                     stop()
                     if (rest.isNotEmpty() && h.config.flag("next", true))
                         play(a, rest.first(), rest.drop(1))
                 }
-                p.start()
-                speed()
+                startPlayback()
                 sensors.getDefaultSensor(Sensor.TYPE_PROXIMITY)?.let {
                     sensors.registerListener(this@Listening, it, SensorManager.SENSOR_DELAY_NORMAL)
                 }
@@ -248,11 +246,16 @@ class Listening(val h: Hub) : SensorEventListener {
         player?.let { it.seekTo((pending * it.duration).toLong(), MediaPlayer.SEEK_CLOSEST) }
     }
 
+    private fun startPlayback() {
+        if (paused) return
+        player?.start()
+        speed()
+    }
+
     fun speed() {
-        player?.let {
-            it.playbackParams = it.playbackParams.setSpeed(h.config.number("speed", 10) / 10f)
-            if (paused) it.pause()
-        }
+        // Applying a non-zero speed can itself start a prepared or paused MediaPlayer.
+        if (paused) return
+        player?.let { it.playbackParams = it.playbackParams.setSpeed(h.config.number("speed", 10) / 10f) }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}

@@ -144,6 +144,13 @@ private fun SettingsMenu(a: Account, s: Settings, select: (String) -> Unit) {
     }
 }
 
+internal fun profileChanges(profile: Obj, login: String?, name: String?, gender: String?): Obj =
+    Obj().apply {
+        if (login != null && login != profile.str("username")) put("username", login)
+        if (name != null && name != profile.str("display_name")) put("display_name", name)
+        if (gender != null && gender != profile.str("gender")) put("gender", gender)
+    }
+
 @Composable
 fun Preferences(h: Hub, a: Account, initialTab: String = "", close: () -> Unit) {
     val s = h.config
@@ -156,11 +163,13 @@ fun Preferences(h: Hub, a: Account, initialTab: String = "", close: () -> Unit) 
     BackHandler { back() }
     SlidingPages(tab) { section ->
         val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp <= 362
-        var login by remember { mutableStateOf(a.user.str("username")) }
-        var name by remember { mutableStateOf(a.user.str("display_name")) }
-        var gender by remember { mutableStateOf<String?>(null) }
-        val changed = (gender != null && gender != a.gender || name != a.user.str("display_name") ||
-            login != a.user.str("username")) && name.isNotBlank() && login.isNotBlank()
+        var base by remember(a) { mutableStateOf(a.user) }
+        var login by remember(a) { mutableStateOf<String?>(null) }
+        var name by remember(a) { mutableStateOf<String?>(null) }
+        var gender by remember(a) { mutableStateOf<String?>(null) }
+        var saving by remember(a) { mutableStateOf(false) }
+        val fields = profileChanges(base, login, name, gender)
+        val changed = fields.length() > 0 && name?.isBlank() != true && login?.isBlank() != true
         Column(Modifier.fillMaxSize().background(scheme.surfaceContainerLow),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().background(scheme.surface).heightIn(min = if (compact) 56.dp else 63.dp)
@@ -171,17 +180,24 @@ fun Preferences(h: Hub, a: Account, initialTab: String = "", close: () -> Unit) 
                     fontSize = if (compact) 19.sp else 20.sp,
                     letterSpacing = (-.55).sp, fontWeight = FontWeight.Bold)
                 if (section == "General" && changed) TextButton({
-                    h.task {
-                        val user = Obj(a.request("users/me", "PATCH", json(
-                            "display_name" to name, "username" to login, "gender" to gender,
-                        )))
-                        a.data.put("user", user)
-                        a.gender = user.str("gender")
-                        a.persist()
-                        h.reload()
-                        close()
+                    if (!saving) {
+                        saving = true
+                        h.task {
+                            try {
+                                val user = Obj(a.request("users/me", "PATCH", fields))
+                                a.data.put("user", user)
+                                a.gender = user.str("gender")
+                                a.persist()
+                                if (h.active === a) {
+                                    h.reload()
+                                    close()
+                                }
+                            } finally {
+                                saving = false
+                            }
+                        }
                     }
-                }) { Text(t("Save"), color = scheme.onSoftAccent) }
+                }, enabled = !saving) { Text(t("Save"), color = scheme.onSoftAccent) }
             }
             HorizontalDivider(color = scheme.outlineVariant)
             val pad = if (compact) 10.dp else 14.dp
@@ -194,15 +210,20 @@ fun Preferences(h: Hub, a: Account, initialTab: String = "", close: () -> Unit) 
                     "" -> SettingsMenu(a, s) { tab = it }
                     "General" -> {
                         LaunchedEffect(a) {
-                            val original = a.gender
+                            val original = a.user
                             val profile = runCatching { Obj(a.request("users/me")) }.getOrNull()
-                            if (profile != null && a.gender == original) a.gender = profile.str("gender")
+                            if (profile != null && isActive && !saving && a.user === original && !a.removed) {
+                                base = profile
+                                a.data.put("user", profile)
+                                a.gender = profile.str("gender")
+                                a.persist()
+                            }
                         }
                         AvatarPicker(h, a, "users/me")
                         Panel {
-                            ProfileField("Username", login) { login = it }
+                            ProfileField("Username", login ?: base.str("username")) { login = it }
                             Rule()
-                            ProfileField("Name", name) { name = it }
+                            ProfileField("Name", name ?: base.str("display_name")) { name = it }
                             Rule()
                             Choice("Gender", gender ?: a.gender, genderOptions, "Select gender") { gender = it }
                         }
@@ -249,7 +270,7 @@ fun Preferences(h: Hub, a: Account, initialTab: String = "", close: () -> Unit) 
                                 try {
                                     testMic(s)
                                 } catch (e: Exception) {
-                                    if (isActive) h.error = t("Test failed")
+                                    if (isActive) h.error = "[SEIKA-MOB-1404] " + t("Test failed")
                                     testing = false
                                 }
                         }
@@ -342,16 +363,17 @@ fun Preferences(h: Hub, a: Account, initialTab: String = "", close: () -> Unit) 
                         Panel {
                             Range(s, "days", "Keep files", 30, 365, " " + t("days"))
                             Rule()
-                            Range(s, "gb", "Cache limit", 5, 64, " " + t("GB"))
+                            Range(s, "gb", "Cache limit for all accounts", 5, 64, " " + t("GB"))
                         }
                         Panel {
-                            ActionRow("Clear cache", LineIcons.Trash2, danger = true) {
+                            ActionRow("Clear account cache and shared previews", LineIcons.Trash2, danger = true) {
                                 h.task {
                                     withContext(Dispatchers.IO) {
                                         AvatarCache.evictAccount(ctx, a.key)
                                         clearLinkMediaCache(ctx)
                                         File(mediaCacheDir(ctx), a.key).deleteRecursively()
                                         File(ctx.cacheDir, a.key).deleteRecursively()
+                                        clearNotificationMedia(ctx, a.key)
                                     }
                                 }
                             }

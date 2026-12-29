@@ -214,8 +214,9 @@ fun CallPage(h: Hub) {
     val r = c.room
     val s = h.config
     val scheme = MaterialTheme.colorScheme
-    val chat = h.chats.firstOrNull { it.id == c.chat }
+    val chat = c.chatInfo
     val group = chat?.str("kind") == "group"
+    val direct = chat?.str("kind") == "direct"
     val ctx = LocalContext.current
     val camera = permission(CAMERA)
     val bt = permission(BLUETOOTH_CONNECT)
@@ -280,6 +281,7 @@ fun CallPage(h: Hub) {
             CallAction(LineIcons.ChevronDown, "Minimize") { c.minimized = true }
             val connected = r?.state == Room.State.CONNECTED
             val label = when {
+                c.stoppingCamera || c.stoppingShare -> t("Stopping…")
                 group -> chat.title(a.uid)
                 connected -> t("Connected")
                 else -> t("Connecting…")
@@ -292,24 +294,25 @@ fun CallPage(h: Hub) {
             Text(duration(seconds), Modifier.widthIn(min = 49.dp), fontSize = (s.metric("call_status") + 2).sp,
                 textAlign = TextAlign.Center, color = scheme.onSurface, maxLines = 1)
         }
-        if (screen != null && r != null && !absent)
+        if (share != null && r != null && !absent)
             Box(
                 Modifier.fillMaxWidth().weight(2f).padding(horizontal = 10.dp)
                     .clip(RoundedCornerShape(18.dp)).background(Color.Black)
             ) {
-                LiveVideo(r, screen)
+                if (screen != null) LiveVideo(r, screen)
+                else CircularProgressIndicator(Modifier.align(Alignment.Center))
                 Row(
                     Modifier.align(Alignment.TopEnd).padding(9.dp)
                         .background(Color.Black.copy(alpha = .62f), RoundedCornerShape(24.dp))
                 ) {
                     if (c.shares.visible.size > 1)
                         Tool(Icons.Default.SwapHoriz, "Switch", Color.White) {
-                            c.shares = c.shares.next()
+                            c.nextShare()
                         }
                 }
             }
         val grid = rememberLazyGridState()
-        if (chat?.str("kind") == "direct" && screen == null && list.size <= 2 && !absent) {
+        if (direct && share == null && list.size <= 2 && !absent) {
             DirectStage(
                 h, a, chat.peer(a.uid), r,
                 Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp),
@@ -414,8 +417,14 @@ fun CallPage(h: Hub) {
             if (c.endpoints.isEmpty()) Text(t("System"), Modifier.padding(14.dp))
         }
         if (more) TouchSheet(t("In call"), { more = false }) {
-            ActionRow(if (c.sharing) "Stop screen" else "Share my screen", LineIcons.Monitor, sheet = true) {
+            val screenLabel = when {
+                c.stoppingShare -> "Stopping…"
+                c.sharing -> "Stop screen"
+                else -> "Share my screen"
+            }
+            ActionRow(screenLabel, LineIcons.Monitor, sheet = true) {
                 more = false
+                if (c.stoppingShare) return@ActionRow
                 if (c.sharing) c.share(null)
                 else capture.launch(ctx.getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
             }
@@ -424,11 +433,11 @@ fun CallPage(h: Hub) {
                 route = true
                 bt { route = true }
             }
-            if (c.camera) ActionRow("Switch camera", Icons.Default.FlipCameraAndroid, sheet = true) {
+            if (c.camera && !c.stoppingCamera) ActionRow("Switch camera", Icons.Default.FlipCameraAndroid, sheet = true) {
                 more = false
                 c.flip()
             }
-            if (!group && missing.isNotEmpty() && c.call.isNotEmpty())
+            if (direct && missing.isNotEmpty() && c.call.isNotEmpty())
                 ActionRow("Ring again", LineIcons.Phone, sheet = true) {
                     more = false
                     redial(missing.first().str("user_id"))
@@ -441,7 +450,7 @@ fun CallPage(h: Hub) {
                 more = false
                 c.hideShare(share)
             }
-            if (!group && share != null) ActionRow("Stop remote stream", Icons.AutoMirrored.Filled.StopScreenShare,
+            if (direct && share != null) ActionRow("Stop remote stream", Icons.AutoMirrored.Filled.StopScreenShare,
                 sheet = true, danger = true) {
                 more = false
                 c.stopRemote(share)
@@ -504,7 +513,11 @@ private fun CallDock(
             }
             if (cameraAvailable)
                 CallAction(if (c.camera) LineIcons.Video else Icons.Default.VideocamOff,
-                    "Camera", selected = c.camera) { camera { c.cam(!c.camera) } }
+                    if (c.stoppingCamera) "Stopping…" else "Camera", selected = c.camera) {
+                    if (c.camera) {
+                        if (!c.stoppingCamera) c.cam(false)
+                    } else camera { c.cam(true) }
+                }
             CallAction(if (c.output == 0f) LineIcons.VolumeX else LineIcons.Volume2, "Voice volume",
                 selected = level == Level.Voice) { select(Level.Voice) }
             if (share != null) {
@@ -550,7 +563,7 @@ fun CameraPreview(s: Settings) {
                 }
         }
             .getOrNull()
-        if (track == null) ctx.hub.error = t("Test failed") else video = r to track
+        if (track == null) ctx.hub.error = "[SEIKA-MOB-1405] " + t("Test failed") else video = r to track
         onDispose {
             video = null
             track?.stopCapture()

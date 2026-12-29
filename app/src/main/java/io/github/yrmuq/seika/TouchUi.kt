@@ -129,7 +129,7 @@ internal fun SwitchRow(
         }
         Box(Modifier.size(45.dp, 26.dp).background(track, CircleShape)
             .border(1.dp, scheme.onSurface.copy(.2f), CircleShape), contentAlignment = Alignment.CenterStart) {
-            Box(Modifier.offset(x = offset).size(18.dp)
+            Box(Modifier.offset { IntOffset(offset.roundToPx(), 0) }.size(18.dp)
                 .background(if (checked) scheme.onPrimary else scheme.onSurfaceVariant, CircleShape))
         }
     }

@@ -20,13 +20,13 @@ class NetworkTest {
         val draft = json("edit" to "a", "edit_version" to "t1", "attempted" to true)
         val body = json("body" to "new", "attachments" to org.json.JSONArray())
         val remote = json("id" to "a", "body" to "old", "edited_at" to "t1")
-        assertEquals(EditRetry.Send, editRetry(draft, body, remote, false))
+        assertEquals(EditRetry.Send, editRetry(draft, body, remote))
         remote.put("edited_at", "t2").put("body", "new")
-        assertEquals(EditRetry.Delivered, editRetry(draft, body, remote, false))
+        assertEquals(EditRetry.Delivered, editRetry(draft, body, remote))
         remote.put("body", "later")
-        assertEquals(EditRetry.Review, editRetry(draft, body, remote, false))
-        assertEquals(EditRetry.Review, editRetry(draft, body, null, false))
-        assertEquals(EditRetry.Send, editRetry(draft, body, remote, true))
+        assertEquals(EditRetry.Review, editRetry(draft, body, remote))
+        assertEquals(EditRetry.Review, editRetry(draft, body, null))
+        assertEquals(EditRetry.Review, editRetry(draft.put("attempted", false), body, remote))
     }
 
     @Test

@@ -68,12 +68,18 @@ class Hub(val app: Application) {
     var writing by mutableStateOf("")
     var visible by mutableStateOf(false)
     var locked by mutableStateOf(false)
+    internal val lockTimer = LockTimer()
     var ready by mutableStateOf(false)
     var unread by mutableStateOf(mapOf<String, Int>())
     private val sockets = mutableMapOf<String, WebSocket>()
     private val connected = mutableMapOf<String, WebSocket>()
     private val jobs = mutableMapOf<String, Job>()
     private var networkJob: Job? = null
+    var networkRevision by mutableIntStateOf(0)
+        private set
+    var offerLocalAccess by mutableStateOf(false)
+    private var lanCheck: Job? = null
+    private var lanMissing = false
     private val draining = mutableSetOf<Account>()
     private val drainAgain = mutableSetOf<Account>()
 
@@ -81,10 +87,11 @@ class Hub(val app: Application) {
     private var listJob: Job? = null
     private var syncJob: Job? = null
     private var syncPending = false
+    private var repairPending = false
     private var olderPending = false
     private var historyGeneration = 0
     private var lastRead = ""
-    private var pendingRead = ""
+    internal val draftWrites = Mutex()
     var chatRevision by mutableIntStateOf(0)
     val chat
         get() = chats.firstOrNull { it.id == selected }
@@ -93,14 +100,13 @@ class Hub(val app: Application) {
         config.load()
         locked = config.hasPin()
         accounts = withContext(Dispatchers.IO) { vault.all().map { Account(it, vault) } }
+        checkLocalAccess()
         choose(accounts.firstOrNull { it.key == config["active"] } ?: accounts.firstOrNull())
         ready = true
         runCatching { observeNetwork(app, ::networkChanged) }
         background()
         accounts.forEach(::requestFlush)
-        accounts
-            .filter { config.mode(it) == "firebase" }
-            .forEach { FirebaseMode.enable(this@Hub, it) }
+        accounts.forEach(alerts::restoreDelivery)
         WorkManager.getInstance(app)
             .enqueueUniquePeriodicWork(
                 "cache",
@@ -126,6 +132,7 @@ class Hub(val app: Application) {
 
     fun choose(a: Account?) {
         if (active !== a) {
+            calls.retainChat()
             listening.stop()
             recorder.stop(true)
         }
@@ -167,10 +174,13 @@ class Hub(val app: Application) {
             if (old == null) a.persist()
             else {
                 old.sending.withLock { old.replaceWith(a) }
+                alerts.replaced(old)
+                calls.endForAccount(old)
                 disconnect(old)
             }
             accounts = accounts.filterNot { it === old } + a
             choose(a)
+            if (old != null) alerts.restoreDelivery(a)
             background()
         }
     }
@@ -179,7 +189,7 @@ class Hub(val app: Application) {
         a.signingOut = true
         WorkManager.getInstance(app).cancelUniqueWork("send/${a.key}")
         alerts.clearAccount(a)
-        if (calls.owner === a) calls.end(expectedCall = calls.call)
+        calls.endForAccount(a)
         listening.stop()
         recorder.stop(true)
         disconnect(a)
@@ -203,6 +213,7 @@ class Hub(val app: Application) {
         historyGeneration++
         syncJob?.cancel()
         syncPending = false
+        repairPending = false
         olderPending = false
         hasOlder = false
         loadingOlder = false
@@ -210,7 +221,6 @@ class Hub(val app: Application) {
         selected = id
         messages = emptyList()
         lastRead = ""
-        pendingRead = ""
         writing = ""
         val a = active ?: return
         if (id.isEmpty()) return
@@ -267,7 +277,7 @@ class Hub(val app: Application) {
                 .map { it.id }
         if (cleared.isNotEmpty()) {
             clearAlerts(a, cleared)
-            clearLocalChats(a, cleared)
+            clearLocalChats(a, cleared, remote = true)
             if (active !== a || chatRevision != generation) return
         }
         alerts.syncReads(a, list)
@@ -280,25 +290,34 @@ class Hub(val app: Application) {
         if (a === active && generation == chatRevision) db.put(Local(a.key, "chats", cache))
     }
 
-    fun sync(older: Boolean = false) {
+    fun sync(older: Boolean = false, latestOnly: Boolean = false) {
         val chat = selected.ifBlank {
             return
         }
         val a = active ?: return
         if (older && (!hasOlder || messages.isEmpty() || loadingOlder)) return
         if (syncJob?.isActive == true) {
-            if (older) olderPending = true else syncPending = true
+            if (older) olderPending = true
+            else {
+                syncPending = true
+                if (!latestOnly) repairPending = true
+            }
             return
         }
         val generation = historyGeneration
-        if (older) olderPending = false else syncPending = false
+        if (older) olderPending = false
+        else {
+            syncPending = false
+            repairPending = false
+        }
+        val moreBefore = hasOlder
         val previous = messages
         val target = restoreThrough
         loadingOlder = older
         syncJob = task {
             try {
                 val result = withContext(Dispatchers.Default) {
-                    historyWindow(previous, older, target) { before ->
+                    historyWindow(previous, older, target, latestOnly, moreBefore) { before ->
                         a.list("chats/$chat/messages?limit=101" + (before?.let { "&before=$it" } ?: ""))
                     }
                 }
@@ -315,42 +334,53 @@ class Hub(val app: Application) {
                 if (generation == historyGeneration && selected == chat && active === a) {
                     syncJob = null
                     loadingOlder = false
-                    if (olderPending && hasOlder) sync(true) else if (syncPending) sync()
+                    if (olderPending && hasOlder) sync(true) else if (syncPending) sync(latestOnly = !repairPending)
                 }
             }
         }
     }
 
-    private fun retryRead() {
-        if (pendingRead.isNotEmpty()) read(pendingRead)
+    private fun retryRead(account: Account? = null) {
+        for (a in account?.let { listOf(it) } ?: accounts) task {
+            if (!flushReads(a)) scheduleDelivery(a)
+        }
     }
 
     fun read(id: String) {
         val a = active ?: return
         val chat = selected
         if (id.isBlank() || chat.isBlank() || !visible || locked) return
-        val through = maxOf(id, pendingRead)
-        if (through <= lastRead) return
-        lastRead = through
-        pendingRead = ""
-        val generation = historyGeneration
-        val socket = connected[a.key]
+        if (id <= lastRead) return
+        lastRead = id
         task {
-            try {
-                val receipt = a.post("chats/$chat/read?through=$through")
-                if (!a.removed && !a.signingOut) alerts.readThrough(a, chat, receipt.str("at"))
-                if (a === active) reload()
-            } catch (e: Exception) {
-                if (generation == historyGeneration && a === active && chat == selected && lastRead == through) {
-                    lastRead = ""
-                    if (isRetryable(e)) {
-                        pendingRead = through
-                        if (connected[a.key] != null && connected[a.key] !== socket) retryRead()
-                    }
-                }
-                throw e
-            }
+            db.recordRead(Local(a.key, "read/$chat", id))
+            if (!flushReads(a)) scheduleDelivery(a)
         }
+    }
+
+    internal suspend fun flushReads(a: Account): Boolean = a.reading.withLock {
+        var complete = true
+        var changed = false
+        for (row in db.pendingReads(a.key)) {
+            if (a.removed || a.signingOut) break
+            val chat = row.slot.removePrefix("read/")
+            try {
+                val receipt = a.post("chats/$chat/read?through=${row.value}")
+                withContext(Dispatchers.Main.immediate) {
+                    if (!a.removed && !a.signingOut) alerts.readThrough(a, chat, receipt.str("at"))
+                }
+                changed = true
+            } catch (e: Exception) {
+                if (isRetryable(e)) {
+                    complete = false
+                    continue
+                }
+                if (e !is retrofit2.HttpException || e.code() !in listOf(403, 404)) throw e
+            }
+            db.deleteUnchanged(a.key, row.slot, row.value)
+        }
+        if (changed) withContext(Dispatchers.Main.immediate) { if (a === active) reload() }
+        complete
     }
 
     fun staging(a: Account) = File(app.filesDir, a.key).apply { mkdirs() }
@@ -386,7 +416,16 @@ class Hub(val app: Application) {
         if (a.removed || a.signingOut) return
         val slot = "out/${System.currentTimeMillis()}/${uuid()}"
         val restore = draft.remove("original") as? Obj
+        if (active === a) chats.find { it.id == chat }?.let {
+            draft.put("expected_cleared_at", it.str("cleared_at"))
+        }
         db.stage(Local(a.key, slot, draft.put("chat", chat).toString()), chat, restore?.toString())
+        scheduleDelivery(a)
+        if (visible) requestFlush(a, slot)
+    }
+
+    private fun scheduleDelivery(a: Account) {
+        if (a.removed || a.signingOut) return
         WorkManager.getInstance(app)
             .enqueueUniqueWork(
                 "send/${a.key}",
@@ -398,7 +437,6 @@ class Hub(val app: Application) {
                     )
                     .build(),
             )
-        if (visible) requestFlush(a)
     }
 
     fun discard(a: Account, row: Local) = task {
@@ -406,18 +444,14 @@ class Hub(val app: Application) {
             val value = db.get(a.key, row.slot) ?: return@withLock
             if (!row.slot.startsWith("out/")) return@withLock
             db.delete(a.key, row.slot)
-            withContext(Dispatchers.IO) {
-                for (file in Obj(value).items("attachments")) {
-                    val path = file.str("local")
-                    if (path.isNotBlank() && isInsideStaging(File(path), staging(a)))
-                        File(path).delete()
-                }
-            }
+            releaseStaged(a, Obj(value).stagedPaths())
         }
     }
 
     // Direct HTTPS can work on a LAN while WorkManager still waits for validated Internet.
-    private fun requestFlush(a: Account) {
+    private fun requestFlush(a: Account) = requestFlush(a, null)
+
+    private fun requestFlush(a: Account, newSlot: String?) {
         if (a.removed || a.signingOut) return
         if (!draining.add(a)) {
             drainAgain.add(a)
@@ -425,14 +459,16 @@ class Hub(val app: Application) {
         }
         task {
             try {
+                var fresh = newSlot
                 do {
                     drainAgain.remove(a)
                     try {
-                        withContext(Dispatchers.IO) { flush(a) }
+                        withContext(Dispatchers.IO) { flush(a, fresh = fresh) }
                     } catch (e: Exception) {
                         if (!isRetryable(e)) throw e
                         // Keep the durable worker scheduled for another attempt.
                     }
+                    fresh = null
                 } while (a in drainAgain)
             } finally {
                 draining.remove(a)
@@ -441,23 +477,35 @@ class Hub(val app: Application) {
         }
     }
 
-    suspend fun flush(a: Account, retry: Boolean = false, only: String? = null) {
-        for (row in db.queue(a.key)) {
-            if (only != null && only != row.slot) continue
+    suspend fun flush(a: Account, retry: Boolean = false, only: String? = null, fresh: String? = null) {
+        var current: Map<String, Obj>? = null
+        val rows = db.queue(a.key).filter { only == null || only == it.slot }
+        deliverInOrder(rows) { row ->
             a.sending.withLock {
-                if (a.removed || a.signingOut) return
+                if (a.removed || a.signingOut) return@withLock
                 val draft = Obj(db.get(a.key, row.slot) ?: return@withLock)
                 if (only == null && !retry && draft.has("failure")) return@withLock
-                if (draft.str("failure") == "review-edit" && only == null) return@withLock
+                if (draft.needsReview()) return@withLock
+                if (row.slot != fresh || !draft.has("expected_cleared_at")) {
+                    if (current == null) current = a.list("chats").associateBy { it.id }
+                    if (!clearanceMatches(draft, current?.get(draft.str("chat")))) {
+                        holdForReview(row, draft, REVIEW_CHAT)
+                        return@withLock
+                    }
+                }
                 draft.remove("failure")
                 try {
-                    deliver(a, row, draft, manual = only != null)
+                    deliver(a, row, draft)
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     val failure = permanentFailure(e) ?: throw e
                     val detail =
                         if (e is retrofit2.HttpException) serverErrorCode(e) ?: failure
                         else failure
+                    if (detail == "SEIKA-SRV-2010" || detail == "SEIKA-SRV-2011") {
+                        holdForReview(row, draft, if (detail == "SEIKA-SRV-2010") REVIEW_EDIT else REVIEW_CHAT)
+                        return@withLock
+                    }
                     db.put(row.copy(value = draft.put("failure", detail).toString()))
                     error = "[SEIKA-MOB-1004] " + t("Message pending") + " ($detail)"
                 }
@@ -465,23 +513,35 @@ class Hub(val app: Application) {
         }
     }
 
-    private suspend fun deliver(a: Account, row: Local, draft: Obj, manual: Boolean) {
+    private suspend fun holdForReview(row: Local, draft: Obj, reason: String) {
+        db.put(row.copy(value = draft.put("failure", reason).toString()))
+        error = if (reason == REVIEW_CHAT)
+            "[SEIKA-MOB-1304] " + t("This chat was cleared. Review before sending")
+        else "[SEIKA-MOB-1004] " + t("Check the latest message before retrying this edit")
+    }
+
+    private suspend fun uploadAttachments(a: Account, row: Local, draft: Obj): JSONArray {
         val chat = draft.getString("chat")
         val files = draft.items("attachments")
+        val queuedAt = row.slot.substringAfter('/').substringBefore('/').toLongOrNull() ?: 0L
         val ids = files.map { f ->
-            val uploaded = f.optLong("uploaded_at", row.slot.substringAfter('/').substringBefore('/').toLongOrNull() ?: 0L)
-            if (f.str("local").isNotBlank() && System.currentTimeMillis() - uploaded >= TimeUnit.DAYS.toMillis(7)) {
-                f.remove("id")
-            }
+            if (uploadExpired(f, queuedAt, System.currentTimeMillis())) f.remove("id")
             f.id.ifBlank {
                 val file = File(f.getString("local"))
                 require(isInsideStaging(file, staging(a)))
-                val id = a.upload(chat, file).getString("id")
+                val uploaded = a.upload(chat, file)
+                val id = uploaded.getString("id")
                 f.put("id", id).put("uploaded_at", System.currentTimeMillis())
+                f.put("expires_at", uploaded.str("expires_at"))
                 db.put(row.copy(value = draft.toString()))
                 id
             }
         }
+        return JSONArray(ids)
+    }
+
+    private suspend fun deliver(a: Account, row: Local, draft: Obj) {
+        val chat = draft.getString("chat")
         val edit = draft.str("edit")
         val route = "chats/$chat/messages" + if (edit.isEmpty()) "" else "/$edit"
         val shares =
@@ -492,7 +552,6 @@ class Hub(val app: Application) {
             json(
                 "client_id" to receiptId(row.slot),
                 "body" to draft.str("body").ifBlank { draft.str("content") },
-                "attachments" to JSONArray(ids),
                 "shares" to shares,
                 "reply" to
                     draft
@@ -500,36 +559,57 @@ class Hub(val app: Application) {
                         .ifBlank { draft.optString("reply_to") }
                         .takeIf { it.isNotBlank() },
             )
-        if (edit.isBlank()) {
-            a.request(route, "POST", body)
-        } else {
-            // A PATCH may have committed even if the response was lost. Check before replay.
-            val remote = if (!manual && draft.optBoolean("attempted"))
-                a.list("chats/$chat/messages?id=$edit").singleOrNull()
-            else null
-            val status = editRetry(draft, body, remote, manual)
-            if (status == EditRetry.Review) {
-                db.put(row.copy(value = draft.put("failure", "review-edit").toString()))
-                error = "[SEIKA-MOB-1004] " + t("Check the latest message before retrying this edit")
+        val remote = if (edit.isBlank()) null else a.list("chats/$chat/messages?id=$edit").singleOrNull()
+        when (prepareDelivery(draft, body, remote) { uploadAttachments(a, row, draft) }) {
+            EditRetry.Review -> {
+                holdForReview(row, draft, REVIEW_EDIT)
                 return
             }
-            if (status == EditRetry.Send) {
+            EditRetry.Send -> if (edit.isBlank()) {
+                body.put("expected_cleared_at", draft.str("expected_cleared_at"))
+                a.request(route, "POST", body)
+            } else {
+                body.put("expected_edited_at", draft.str("edit_version"))
                 db.put(row.copy(value = draft.put("attempted", true).toString()))
                 a.request(route, "PATCH", body)
             }
+            EditRetry.Delivered -> Unit
         }
         db.delete(a.key, row.slot)
-        files.map { it.str("local") }.filter { it.isNotBlank() }.forEach { File(it).delete() }
+        releaseStaged(a, draft.stagedPaths())
         withContext(Dispatchers.Main) {
             if (a === active) {
                 reload()
-                if (chat == selected) sync()
+                if (chat == selected) sync(latestOnly = edit.isEmpty())
             }
+        }
+    }
+
+    fun resumeLocalAccess() {
+        if (lanMissing != needsLocalAccess(app)) networkChanged()
+    }
+
+    private fun checkLocalAccess() {
+        lanMissing = needsLocalAccess(app)
+        lanCheck?.cancel()
+        offerLocalAccess = false
+        if (!needsLocalAccess(app)) {
+            if (config.flag("lan.dismissed")) config["lan.dismissed"] = ""
+            if (config.flag("lan.denied")) config["lan.denied"] = ""
+            return
+        }
+        if (accounts.isEmpty() || config.flag("lan.dismissed")) return
+        val servers = accounts.map { it.server }.distinct()
+        lanCheck = scope.launch {
+            val local = withContext(Dispatchers.IO) { servers.any(::localServer) }
+            if (local && !config.flag("lan.dismissed") && needsLocalAccess(app)) offerLocalAccess = true
         }
     }
 
     fun networkChanged() {
         if (!ready) return
+        networkRevision++
+        checkLocalAccess()
         networkJob?.cancel()
         accounts.forEach(::disconnect)
         networkJob = scope.launch {
@@ -565,6 +645,8 @@ class Hub(val app: Application) {
         }
     }
 
+    internal fun connectedTo(a: Account) = connected.containsKey(a.key)
+
     private fun disconnect(a: Account) {
         jobs.remove(a.key)?.cancel()
         connected.remove(a.key)
@@ -595,11 +677,12 @@ class Hub(val app: Application) {
                                     if (sockets[a.key] !== webSocket || a.removed || a.signingOut) return@opened
                                     connected[a.key] = webSocket
                                     wait = 1000L
+                                    alerts.reconnect(a)
                                     if (a === active) {
                                         reload()
                                         sync()
-                                        retryRead()
                                     } else refreshUnread(a)
+                                    retryRead(a)
                                     requestFlush(a)
                                 }
                             }
@@ -664,6 +747,8 @@ class Hub(val app: Application) {
             "call.stop_screen" ->
                 if (calls.owner === a && calls.call == p.str("call_id")) calls.share(null)
             "call.ringing" -> alerts.ring(a, id, p.str("call_id"), p.str("caller_name"))
+            "sync.required" -> alerts.reconnect(a)
+            "message.deleted" -> alerts.deleted(a, id, p.id)
             "vote.created", "vote.updated", "vote.resolved" -> {
                 if (current) votesRevision++
             }
@@ -690,7 +775,7 @@ class Hub(val app: Application) {
                 val action = p.str("action")
                 if (action == "delete" || (action == "mute" && p.optLong("seconds") != 0L))
                     clearAlerts(a, ids)
-                if (action == "delete") task { clearLocalChats(a, ids) }
+                if (action == "delete") task { clearLocalChats(a, ids, remote = true) }
             }
             "chat.read" -> if (p.str("user_id") == a.uid) alerts.readThrough(a, id, p.str("at"))
             "message.created" ->
@@ -702,7 +787,8 @@ class Hub(val app: Application) {
         }
         if (a === active) {
             reload()
-            if (type == "sync.required" || (current && (type.startsWith("message.") || type.startsWith("call.")))) sync()
+            if (type == "sync.required" || (current && (type.startsWith("message.") || type.startsWith("call."))))
+                sync(latestOnly = type == "message.created")
         } else refreshUnread(a)
     }
 
@@ -729,6 +815,8 @@ internal suspend fun historyWindow(
     previous: List<Obj>,
     older: Boolean,
     restoreThrough: String? = null,
+    latestOnly: Boolean = false,
+    hadOlder: Boolean = false,
     page: suspend (String?) -> List<Obj>,
 ): Pair<List<Obj>, Boolean> {
     val oldest = previous.firstOrNull()?.id
@@ -741,6 +829,11 @@ internal suspend fun historyWindow(
         val window = page(before)
         val more = window.size > 100
         val batch = window.takeLast(100)
+        // A live insert only changes the tail. No overlap means a gap, so repair it normally.
+        if (latestOnly && !older && restoreThrough == null && more && pages.isEmpty()) {
+            val overlap = previous.indexOfLast { it.id == window.first().id }
+            if (overlap >= 0) return (previous.take(overlap) + window) to hadOlder
+        }
         val first = batch.firstOrNull()?.id
         check(before == null || first == null || first < before)
         if (older || !more || boundary == null || first == null || first <= boundary) {
@@ -768,11 +861,10 @@ private fun serverErrorCode(e: retrofit2.HttpException): String? =
 
 internal enum class EditRetry { Send, Delivered, Review }
 
-internal fun editRetry(draft: Obj, body: Obj, remote: Obj?, manual: Boolean): EditRetry {
-    if (manual || !draft.optBoolean("attempted")) return EditRetry.Send
+internal fun editRetry(draft: Obj, body: Obj, remote: Obj?): EditRetry {
     if (remote == null || remote.id != draft.str("edit")) return EditRetry.Review
     val ids = body.getJSONArray("attachments")
-    val matches = remote.str("body") == body.str("body") &&
+    val matches = remote.str("body") == body.str("body").trim() &&
         remote.items("attachments").map { it.id } == List(ids.length()) { ids.getString(it) } &&
         remote.items("shares").map { it.str("kind") to it.id } ==
             body.items("shares").map { it.str("kind") to it.id }
@@ -808,8 +900,9 @@ class Outbox(context: Context, params: WorkerParameters) : CoroutineWorker(conte
             hub.accounts.find { it.key == inputData.getString("account") }
                 ?: return Result.success()
         return try {
+            val read = hub.flushReads(a)
             hub.flush(a)
-            Result.success()
+            if (read) Result.success() else Result.retry()
         } catch (e: CancellationException) {
             throw e
         } catch (e: java.io.IOException) {
@@ -834,26 +927,16 @@ class Cleanup(context: Context, params: WorkerParameters) : CoroutineWorker(cont
         while (!h.ready) delay(100)
         val days = h.config.number("days", 30)
         val limit = h.config.number("gb", 5).toLong() * 1024 * 1024 * 1024
-        val cutoff = System.currentTimeMillis() - days * 86400000L
-        fun prune(root: File) {
-            if (!root.exists()) return
-            var total = 0L
-            root
-                .walkTopDown()
-                .filter { it.isFile }
-                .sortedByDescending { it.lastModified() }
-                .forEach {
-                    total += it.length()
-                    if ((days > 0 && it.lastModified() < cutoff) || (limit > 0 && total > limit)) {
-                        it.delete()
-                    }
-                }
+        val cutoff = if (days > 0) System.currentTimeMillis() - days * 86400000L else 0L
+        val accounts = h.accounts
+        val roots = accounts.flatMap { a ->
+            listOf(File(mediaCacheDir(applicationContext), a.key), File(applicationContext.cacheDir, a.key))
+        } + File(mediaCacheDir(applicationContext), "external_media")
+        withContext(Dispatchers.IO) {
+            val protected = activeNotificationMedia(applicationContext)
+            trimMediaCache(roots, File(applicationContext.cacheDir, "notify_media"), protected, cutoff, limit)
+            for (a in accounts) h.pruneStaging(a)
         }
-        h.accounts.forEach { a ->
-            prune(File(mediaCacheDir(applicationContext), a.key))
-            prune(File(applicationContext.cacheDir, a.key))
-        }
-        prune(File(mediaCacheDir(applicationContext), "external_media"))
         return Result.success()
     }
 }

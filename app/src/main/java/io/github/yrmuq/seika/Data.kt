@@ -90,6 +90,32 @@ interface Cache {
     )
     fun pending(account: String): kotlinx.coroutines.flow.Flow<List<Local>>
 
+    @androidx.room.Query("SELECT * FROM Local WHERE account=:account AND slot LIKE 'read/%'")
+    suspend fun pendingReads(account: String): List<Local>
+
+    @androidx.room.Transaction
+    suspend fun recordRead(row: Local) {
+        if (row.value > get(row.account, row.slot).orEmpty()) put(row)
+    }
+
+    @androidx.room.Query("DELETE FROM Local WHERE account=:account AND slot=:slot AND value=:value")
+    suspend fun deleteUnchanged(account: String, slot: String, value: String): Int
+
+    @androidx.room.Query(
+        "SELECT * FROM Local WHERE account=:account AND (slot LIKE 'draft/%' OR slot LIKE 'out/%')"
+    )
+    suspend fun staged(account: String): List<Local>
+
+    @androidx.room.Transaction
+    suspend fun recover(row: Local, draft: Local): Boolean {
+        require(row.account == draft.account && row.slot.startsWith("out/"))
+        require(draft.slot == "draft/" + Obj(row.value).getString("chat"))
+        if (get(draft.account, draft.slot)?.let { Obj(it).hasDraftContent() } == true) return false
+        if (deleteUnchanged(row.account, row.slot, row.value) != 1) return false
+        put(draft)
+        return true
+    }
+
     @androidx.room.Transaction
     suspend fun removeOutgoing(account: String, chats: List<String>): List<Local> {
         val removed = queue(account).filter { Obj(it.value).str("chat") in chats }
@@ -110,7 +136,7 @@ abstract class Store : RoomDatabase() {
     abstract fun cache(): Cache
 }
 
-class Vault(context: Context) {
+class Vault(internal val context: Context) {
     private val files = context.getSharedPreferences("sessions", Context.MODE_PRIVATE)
     private val key by lazy {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -207,11 +233,17 @@ class Account(val data: Obj, private val vault: Vault) {
     @Volatile var removed = false
     @Volatile var signingOut = false
     val sending = Mutex()
+    val reading = Mutex()
     private val lock = Mutex()
+    private val host = server.toHttpUrl().host
     private val client =
         transport
             .newBuilder()
+            .dns(ServerDns(vault.context, host))
             .addInterceptor { chain ->
+                // Numeric literals bypass the HTTP client's DNS lookup.
+                if (needsLocalAccess(vault.context) && android.net.InetAddresses.isNumericAddress(host) &&
+                    localAddress(android.net.InetAddresses.parseNumericAddress(host))) throw LocalAccessRequired()
                 val r = chain.request()
                 require(r.url.toString().startsWith("$server/api/v1/"))
                 chain.proceed(
@@ -362,7 +394,7 @@ class Account(val data: Obj, private val vault: Vault) {
             auth { Obj(api.send("files", multi).string()) }
         }
 
-    suspend fun file(context: Context, id: String): File =
+    suspend fun file(context: Context, id: String, maxBytes: Long? = null): File =
         withContext(Dispatchers.IO) {
             UUID.fromString(id)
             val target = File(mediaCacheDir(context), "$key/$id")
@@ -394,7 +426,11 @@ class Account(val data: Obj, private val vault: Vault) {
                                 retrofit2.Response.error<Any>(401, it.body!!)
                             )
                         check(it.isSuccessful)
-                        it.body!!.byteStream().use { input ->
+                        val body = it.body!!
+                        if (maxBytes != null) {
+                            require(body.contentLength() <= maxBytes && !body.source().request(maxBytes + 1))
+                        }
+                        body.byteStream().use { input ->
                             tmp.outputStream().use { out -> input.copyTo(out) }
                         }
                     }
@@ -428,7 +464,7 @@ object AvatarCache {
                 (value.width * value.height * 4).coerceAtLeast(1024)
         }
 
-    private val revalidated = Collections.synchronizedSet(HashSet<String>())
+    private val checking = Collections.synchronizedSet(HashSet<String>())
 
     private fun bytesKey(accountKey: String, path: String) = "$accountKey|$path"
 
@@ -459,7 +495,7 @@ object AvatarCache {
         bitmapCache.snapshot().keys.filter { it.startsWith(prefix) }.forEach {
             bitmapCache.remove(it)
         }
-        synchronized(revalidated) { revalidated.removeAll { it.startsWith(prefix) } }
+        synchronized(checking) { checking.removeAll { it.startsWith(prefix) } }
     }
 
     fun evictAccount(context: Context, accountKey: String) {
@@ -490,7 +526,7 @@ object AvatarCache {
             if (file.isFile && file.length() > 0) {
                 val diskBytes = runCatching { file.readBytes() }.getOrNull()
                 if (diskBytes != null && diskBytes.isNotEmpty()) {
-                    file.setLastModified(System.currentTimeMillis())
+                    // File time records the last validation, not the last cache hit.
                     bytesCache.put(key, diskBytes)
                     return@withContext diskBytes
                 }
@@ -499,33 +535,33 @@ object AvatarCache {
             if (fresh.isEmpty()) return@withContext null
             writeDisk(file, fresh)
             bytesCache.put(key, fresh)
-            revalidated.add(key)
             fresh
         }
     }
 
     suspend fun revalidateIfNeeded(context: Context, account: Account, path: String): ByteArray? {
         val key = bytesKey(account.key, path)
-        if (!revalidated.add(key)) return null
         return withContext(Dispatchers.IO) {
-            val file = diskFile(context, account.key, path)
-            if (file.isFile && System.currentTimeMillis() - file.lastModified() < REVALIDATE_MS) {
-                return@withContext null
+            if (!checking.add(key)) return@withContext null
+            try {
+                val file = diskFile(context, account.key, path)
+                if (file.isFile && System.currentTimeMillis() - file.lastModified() in 0 until REVALIDATE_MS)
+                    return@withContext null
+                val fresh = runCatching { account.avatar(path) }.getOrNull() ?: return@withContext null
+                if (fresh.isEmpty() || account.removed || account.signingOut) return@withContext null
+                val previous = bytesCache.get(key)
+                if (file.isFile && previous != null && previous.contentEquals(fresh)) {
+                    file.setLastModified(System.currentTimeMillis())
+                    return@withContext null
+                }
+                writeDisk(file, fresh)
+                bytesCache.put(key, fresh)
+                val prefix = "${account.key}|$path|"
+                bitmapCache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { bitmapCache.remove(it) }
+                fresh
+            } finally {
+                checking.remove(key)
             }
-            val fresh = runCatching { account.avatar(path) }.getOrNull() ?: return@withContext null
-            if (fresh.isEmpty()) return@withContext null
-            val previous = bytesCache.get(key)
-            if (previous != null && previous.contentEquals(fresh)) {
-                runCatching { file.setLastModified(System.currentTimeMillis()) }
-                return@withContext null
-            }
-            writeDisk(file, fresh)
-            bytesCache.put(key, fresh)
-            val prefix = "${account.key}|$path|"
-            bitmapCache.snapshot().keys.filter { it.startsWith(prefix) }.forEach {
-                bitmapCache.remove(it)
-            }
-            fresh
         }
     }
 

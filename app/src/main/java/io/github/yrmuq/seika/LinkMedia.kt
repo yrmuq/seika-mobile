@@ -109,7 +109,9 @@ fun metadata(base: String, html: String): Metadata {
     )
 }
 
-data class LinkMedia(val image: ByteArray? = null, val icon: ByteArray? = null)
+data class LinkMedia(val image: ByteArray? = null, val icon: ByteArray? = null) {
+    fun complete(picture: Boolean) = if (picture) image != null else icon != null
+}
 
 @Volatile private var externalMediaDir: File? = null
 
@@ -169,7 +171,7 @@ suspend fun linkMedia(url: String, picture: Boolean, inlineImage: Boolean = fals
                         runCatching { icoFile.setLastModified(System.currentTimeMillis()) }
                     }
                 } else null
-            if ((inlineImage && diskImg != null) || (!inlineImage && (diskImg != null || diskIco != null))) {
+            if (LinkMedia(diskImg, diskIco).complete(picture)) {
                 return@withContext LinkMedia(diskImg, diskIco).also { cache.put(key, it) }
             }
         }
@@ -208,5 +210,5 @@ suspend fun linkMedia(url: String, picture: Boolean, inlineImage: Boolean = fals
             if (data != null && data.isNotEmpty()) writeMediaAtomically(File(dir, "$hash.img"), data)
             if (icon != null && icon.isNotEmpty()) writeMediaAtomically(File(dir, "$hash.ico"), icon)
         }
-        LinkMedia(data, icon).also { cache.put(key, it) }
+        LinkMedia(data, icon).also { if (it.complete(picture)) cache.put(key, it) }
     }

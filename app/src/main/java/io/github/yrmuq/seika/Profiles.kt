@@ -64,7 +64,7 @@ fun Membership(h: Hub, a: Account, c: Obj, refresh: () -> Unit) {
     var adding by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
-    var users by remember { mutableStateOf(emptyList<Obj>()) }
+    var users by remember(query, adding) { mutableStateOf(emptyList<Obj>()) }
     val shared = c.str("governance_mode") == "communist"
     val current = c.items("members") + c.items("bots")
     val existing = current.map { it.str("bot_id").ifEmpty { it.str("user_id") } }
@@ -93,9 +93,9 @@ fun Membership(h: Hub, a: Account, c: Obj, refresh: () -> Unit) {
                         it.str("name").contains(query, true) ||
                             it.str("username").contains(query, true)
                     }
-                users = people + bots
+                if (isActive) users = people + bots
             }
-                .onFailure { if (isActive) h.error = t("Search failed") }
+                .onFailure { if (isActive) h.error = "[SEIKA-MOB-1401] " + t("Search failed") }
         }
     }
     if (!adding && !removing) return

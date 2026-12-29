@@ -389,8 +389,9 @@ private fun loaded(
     if (!allowed) return null
     var media by
         remember(url, single, inline) { mutableStateOf(cachedLinkMedia(url, single, inline)) }
-    LaunchedEffect(url, single, inline) {
-        if (media == null) media = linkMedia(url, single, inline)
+    val network = LocalContext.current.hub.networkRevision
+    LaunchedEffect(url, single, inline, network) {
+        if (media?.complete(single) != true) media = linkMedia(url, single, inline)
     }
     return media
 }

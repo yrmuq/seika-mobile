@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.ui.Modifier
@@ -23,6 +24,30 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
+import java.net.InetAddress
+import java.net.UnknownHostException
+import okhttp3.Dns
+import okhttp3.HttpUrl.Companion.toHttpUrl
+
+internal fun localAddress(ip: InetAddress): Boolean =
+    ip.isSiteLocalAddress || ip.isLinkLocalAddress ||
+        (ip.address.size == 16 && (ip.address[0].toInt() and 0xfe) == 0xfc)
+
+internal class LocalAccessRequired : UnknownHostException()
+
+internal fun allowedRoutes(addresses: List<InetAddress>, missing: Boolean): List<InetAddress> {
+    if (!missing) return addresses
+    return addresses.filterNot(::localAddress).ifEmpty { throw LocalAccessRequired() }
+}
+
+// Check the addresses used by the actual connection. The prompt's earlier lookup is only a hint.
+internal class ServerDns(private val context: Context, private val host: String) : Dns {
+    override fun lookup(hostname: String): List<InetAddress> =
+        allowedRoutes(Dns.SYSTEM.lookup(hostname), hostname == host && needsLocalAccess(context))
+}
+
+internal fun localServer(server: String): Boolean =
+    runCatching { InetAddress.getAllByName(server.toHttpUrl().host).any(::localAddress) }.getOrDefault(false)
 
 internal fun needsLocalAccess(ctx: Context) =
     Build.VERSION.SDK_INT >= 37 &&
@@ -30,20 +55,50 @@ internal fun needsLocalAccess(ctx: Context) =
             PackageManager.PERMISSION_GRANTED
 
 @Composable
+internal fun LocalAccessPrompt(h: Hub) {
+    if (Build.VERSION.SDK_INT < 37) return
+    fun dismiss() {
+        h.offerLocalAccess = false
+        h.config["lan.dismissed"] = "true"
+    }
+    val request = rememberLauncherForActivityResult(RequestPermission()) { granted ->
+        h.config["lan.denied"] = if (granted) "" else "true"
+        if (granted) h.networkChanged()
+        else h.error = t("Check local network access in Settings")
+    }
+    if (!h.offerLocalAccess || !h.visible || !needsLocalAccess(h.app)) return
+    AlertDialog(
+        onDismissRequest = ::dismiss,
+        title = { Text(t("Allow local network access")) },
+        text = { Text(t("Your server uses a local address. Allow access here or later in Settings → General.")) },
+        confirmButton = {
+            TextButton({
+                dismiss()
+                request.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+            }) { Text(t("Allow local network access")) }
+        },
+        dismissButton = { TextButton(::dismiss) { Text(t("Not now")) } },
+    )
+}
+
+@Composable
 internal fun LocalNetworkAccess(h: Hub, enabled: Boolean = true, preference: Boolean = false) {
     if (Build.VERSION.SDK_INT < 37) return
     val ctx = LocalContext.current
     var needed by remember { mutableStateOf(needsLocalAccess(ctx)) }
-    var denied by rememberSaveable { mutableStateOf(false) }
+    var denied by rememberSaveable { mutableStateOf(h.config.flag("lan.denied")) }
 
     fun refresh() {
         val missing = needsLocalAccess(ctx)
+        if (!missing) denied = false
         if (needed && !missing) h.networkChanged()
         needed = missing
     }
 
     val request = rememberLauncherForActivityResult(RequestPermission()) { granted ->
         denied = !granted
+        h.config["lan.denied"] = if (granted) "" else "true"
+        h.config["lan.dismissed"] = if (granted) "" else "true"
         refresh()
     }
     LaunchedEffect(h.visible) { if (h.visible) refresh() }

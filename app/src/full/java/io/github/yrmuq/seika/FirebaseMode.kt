@@ -2,10 +2,14 @@ package io.github.yrmuq.seika
 
 import com.google.firebase.*
 import com.google.firebase.messaging.*
+import kotlinx.coroutines.delay
 
 object FirebaseMode {
     fun enable(h: Hub, a: Account) = h.task {
+        val version = h.alerts.ticket(a)
+        if (!h.alerts.expects(a, "firebase", version)) return@task
         val conf = Obj(a.request("meta")).getJSONObject("firebase")
+        if (!h.alerts.expects(a, "firebase", version)) return@task
         val appId =
             conf.str("dev_app_id").takeIf { it.isNotBlank() && BuildConfig.BUILD_TYPE == "dev" }
                 ?: conf.getString("app_id")
@@ -27,9 +31,13 @@ object FirebaseMode {
         app.get(FirebaseMessaging::class.java)
             .token
             .addOnSuccessListener { token ->
-                if (!a.removed) h.alerts.register(a, "firebase", token)
+                if (h.alerts.expects(a, "firebase", version))
+                    h.alerts.register(a, "firebase", token, version)
             }
-            .addOnFailureListener { h.error = "[SEIKA-MOB-1103] " + t("Push registration failed") }
+            .addOnFailureListener {
+                if (h.alerts.expects(a, "firebase", version))
+                    h.error = "[SEIKA-MOB-1103] " + t("Push registration failed")
+            }
     }
 }
 
@@ -39,8 +47,11 @@ class Messaging : FirebaseMessagingService() {
     }
 
     override fun onNewToken(token: String) {
-        hub.accounts
-            .filter { hub.config.mode(it) == "firebase" }
-            .forEach { FirebaseMode.enable(hub, it) }
+        hub.task {
+            while (!hub.ready) delay(100)
+            hub.accounts
+                .filter { hub.alerts.wanted(it) == "firebase" }
+                .forEach { FirebaseMode.enable(hub, it) }
+        }
     }
 }

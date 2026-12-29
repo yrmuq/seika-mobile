@@ -1,6 +1,10 @@
 package io.github.yrmuq.seika
 
 import android.Manifest.permission.*
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.os.PersistableBundle
 import androidx.activity.compose.*
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.animation.*
@@ -177,6 +181,60 @@ internal fun AccountRow(a: Account, size: Int, padding: Dp, edit: () -> Unit) {
         }
         Icon(LineIcons.Pencil, t("Edit"), Modifier.size(19.dp), tint = scheme.onSoftAccent)
     }
+}
+
+@Composable
+private fun UnavailableMessages(h: Hub, a: Account) {
+    val pending by remember(a.key) { h.db.pending(a.key) }.collectAsState(emptyList())
+    val rows = remember(pending, h.chats) { unavailableMessages(pending, h.chats) }
+    if (rows.isEmpty()) return
+
+    var open by remember { mutableStateOf(false) }
+    val title = t("Messages in unavailable chats")
+    TextButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
+        Text("$title · ${rows.size}", color = MaterialTheme.colorScheme.onSoftAccent)
+    }
+    if (!open) return
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(title) },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                items(rows, key = { it.slot }) { row ->
+                    val body = remember(row) { Obj(row.value) }
+                    val original = body.draftText()
+                    var cancel by remember(row) { mutableStateOf(false) }
+                    var copyHidden by remember(row) { mutableStateOf(false) }
+                    fun copy() {
+                        val clip = ClipData.newPlainText(t("Message pending"), original)
+                        clip.description.extras = PersistableBundle().apply {
+                            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                        }
+                        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            body.pendingPreview().ifBlank { t("Message pending") },
+                            modifier = Modifier.weight(1f),
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (original.isNotBlank()) Tool(LineIcons.Copy, "Copy") {
+                            if (original.contains("[/hide]", true) || original.contains("[/spoiler]", true))
+                                copyHidden = true
+                            else copy()
+                        }
+                        Tool(LineIcons.X, "Cancel sending") { cancel = true }
+                    }
+                    if (cancel) Confirm(t("Cancel sending"), { cancel = false }) { h.discard(a, row) }
+                    if (copyHidden)
+                        Confirm(t("Copy the original, including hidden text?"), { copyHidden = false }) { copy() }
+                }
+            }
+        },
+        confirmButton = { TextButton({ open = false }) { Text(t("Close")) } },
+    )
 }
 
 @Composable
@@ -361,6 +419,7 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel, switcher: MutableState<
             }
         }
     }
+    key(a.key) { UnavailableMessages(h, a) }
     val pillInset = if (compact) 9.dp else 14.dp
     AnimatedVisibility(
         search,
@@ -386,7 +445,7 @@ private fun ChatList(h: Hub, a: Account, m: MobileModel, switcher: MutableState<
         SegmentedPill(
             categories,
             pages.currentPage,
-            pages.currentPage + pages.currentPageOffsetFraction,
+            { pages.currentPage + pages.currentPageOffsetFraction },
             Modifier.padding(horizontal = pillInset).padding(top = 1.dp, bottom = 5.dp),
             s,
         ) { i ->
@@ -734,7 +793,9 @@ private fun Directory(
     var q by remember { mutableStateOf("") }
     var mode by remember { mutableIntStateOf(0) }
     var creating by remember { mutableStateOf("") }
-    var matches by remember(mode) { mutableStateOf(emptyList<Obj>()) }
+    var matches by remember(mode, q) { mutableStateOf(emptyList<Obj>()) }
+    var failed by remember(mode, q) { mutableStateOf(false) }
+    var retry by remember { mutableIntStateOf(0) }
     fun open(chat: Obj) {
         h.reload()
         h.open(chat.id)
@@ -749,11 +810,12 @@ private fun Directory(
         return
     }
     BackHandler(onBack = close)
-    LaunchedEffect(q, mode) {
+    LaunchedEffect(q, mode, retry) {
+        failed = false
         delay(200)
         runCatching { lookup(mode, q) }
             .onSuccess { if (isActive) matches = it }
-            .onFailure { if (isActive) h.error = t("Search failed") }
+            .onFailure { if (isActive) failed = true }
     }
     val tabPos by
         androidx.compose.animation.core.animateFloatAsState(
@@ -770,7 +832,7 @@ private fun Directory(
             RoundTool(LineIcons.X, "Close", 40, close)
         }
         SearchPill(q, { q = it }, autofocus = false, modifier = Modifier)
-        SegmentedPill(listOf("Direct Chat", "Group", "Bot"), mode, tabPos, Modifier.padding(vertical = 10.dp)) {
+        SegmentedPill(listOf("Direct Chat", "Group", "Bot"), mode, { tabPos }, Modifier.padding(vertical = 10.dp)) {
             mode = it
             q = ""
         }
@@ -791,6 +853,11 @@ private fun Directory(
                     Icon(LineIcons.Bot, null, Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(t("Create bot"))
+                }
+            }
+            if (failed) item {
+                TextButton({ retry++ }, Modifier.fillMaxWidth()) {
+                    Text("[SEIKA-MOB-1401] " + t("Search failed") + " · " + t("Retry"))
                 }
             }
             items(matches) { item ->
@@ -839,17 +906,24 @@ private fun CreateGroupPage(h: Hub, a: Account, back: () -> Unit, onCreated: (Ob
     var shared by remember { mutableStateOf(false) }
     var isPrivate by remember { mutableStateOf(true) }
     var q by remember { mutableStateOf("") }
-    var users by remember { mutableStateOf(listOf<Obj>()) }
-    var bots by remember { mutableStateOf(listOf<Obj>()) }
+    var users by remember(q) { mutableStateOf(listOf<Obj>()) }
+    var bots by remember(q) { mutableStateOf(listOf<Obj>()) }
+    var saving by remember { mutableStateOf(false) }
+    var previousBody by rememberSaveable { mutableStateOf("") }
+    var receipt by rememberSaveable { mutableStateOf("") }
     val members = remember { mutableStateListOf<String>() }
     val selectedBots = remember { mutableStateListOf<String>() }
     LaunchedEffect(q) {
         delay(200)
         val encoded = URLEncoder.encode(q, "UTF-8")
         runCatching {
-            users = a.list("users?q=$encoded").filter { it.id != a.uid }
-            bots = a.list("bots?include_public=true&q=$encoded")
-        }
+            val people = a.list("users?q=$encoded").filter { it.id != a.uid }
+            val candidates = a.list("bots?include_public=true&q=$encoded")
+            if (isActive) {
+                users = people
+                bots = candidates
+            }
+        }.onFailure { if (isActive) h.error = "[SEIKA-MOB-1401] " + t("Search failed") }
     }
     Page(t("Create group"), back) {
         Form(title, "Name") { title = it }
@@ -863,23 +937,31 @@ private fun CreateGroupPage(h: Hub, a: Account, back: () -> Unit, onCreated: (Ob
         }
         Button(
             {
+                if (saving) return@Button
+                val request = json(
+                    "name" to title.trim(),
+                    "governance_mode" to if (shared) "communist" else "owner",
+                    "is_private" to isPrivate,
+                    "member_ids" to JSONArray(members.toList()),
+                    "bot_ids" to JSONArray(selectedBots.toList()),
+                )
+                val payload = request.toString()
+                if (previousBody != payload) {
+                    receipt = receiptId("group/${System.currentTimeMillis()}/${uuid()}")
+                    previousBody = payload
+                }
+                saving = true
                 h.task {
-                    onCreated(
-                        a.post(
-                            "chats/group",
-                            json(
-                                "name" to title.trim(),
-                                "governance_mode" to if (shared) "communist" else "owner",
-                                "is_private" to isPrivate,
-                                "member_ids" to JSONArray(members.toList()),
-                                "bot_ids" to JSONArray(selectedBots.toList()),
-                            ),
-                        )
-                    )
+                    try {
+                        val group = a.post("chats/group", request.put("client_id", receipt))
+                        if (h.active === a && h.selected.isBlank()) onCreated(group) else h.reload()
+                    } finally {
+                        saving = false
+                    }
                 }
             },
             Modifier.fillMaxWidth(),
-            enabled = title.isNotBlank(),
+            enabled = title.isNotBlank() && !saving,
         ) {
             Text(t("Create group"))
         }
@@ -915,17 +997,37 @@ private fun CreateBotPage(h: Hub, a: Account, back: () -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
     var token by remember { mutableStateOf("") }
     var webhookPath by remember { mutableStateOf("") }
+    var createdId by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    var avatarFailed by remember { mutableStateOf(false) }
+    suspend fun applyAvatar(bytes: ByteArray) {
+        try {
+            a.changeAvatar("bots/$createdId", bytes)
+            avatarFailed = false
+            h.reload()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            avatarFailed = true
+        }
+    }
     val pickAvatar =
         rememberLauncherForActivityResult(GetContent()) { uri ->
-            if (uri != null)
+            if (uri != null && !saving) {
+                saving = true
                 h.task {
-                    avatar =
-                        withContext(Dispatchers.IO) {
-                            h.app.contentResolver.openInputStream(uri)!!.use {
-                                it.readNBytes(5242881)
-                            }
+                    try {
+                        val bytes = withContext(Dispatchers.IO) {
+                            h.app.contentResolver.openInputStream(uri)!!.use { it.readNBytes(5242881) }
                         }
+                        if (bytes.size !in 1..5242880) {
+                            h.error = "[SEIKA-MOB-1402] " + t("Choose a picture up to 5 MB")
+                        } else avatar = bytes
+                    } finally {
+                        saving = false
+                    }
                 }
+            }
         }
     Page(t("Create bot"), back) {
         Row(
@@ -960,23 +1062,39 @@ private fun CreateBotPage(h: Hub, a: Account, back: () -> Unit) {
                     attempt++
                     return@Button
                 }
+                if (saving || createdId.isNotBlank()) return@Button
+                saving = true
                 h.task {
-                    val body =
-                        json(
+                    try {
+                        val result = a.post("bots", json(
                             "username" to username.trim(),
                             "name" to name.trim(),
                             "is_private" to isPrivate,
-                        )
-                    val result = a.post("bots", body)
-                    avatar?.let { runCatching { a.changeAvatar("bots/${result.id}", it) } }
-                    token = result.str("api_token")
-                    webhookPath = a.server + result.str("webhook_path")
-                    h.reload()
+                        ))
+                        createdId = result.id
+                        token = result.str("api_token")
+                        webhookPath = a.server + result.str("webhook_path")
+                        h.reload()
+                        avatar?.let { applyAvatar(it) }
+                    } finally {
+                        saving = false
+                    }
                 }
             },
             Modifier.fillMaxWidth(),
+            enabled = !saving && createdId.isEmpty(),
         ) {
-            Text(t("Create bot"))
+            Text(t(if (createdId.isEmpty()) "Create bot" else "Bot created"))
+        }
+        if (avatarFailed) {
+            Text("[SEIKA-MOB-1403] " + t("Bot created without a picture"), color = MaterialTheme.colorScheme.error)
+            TextButton({
+                val bytes = avatar ?: return@TextButton
+                saving = true
+                h.task {
+                    try { applyAvatar(bytes) } finally { saving = false }
+                }
+            }, enabled = !saving) { Text(t("Retry picture upload")) }
         }
         if (token.isNotBlank()) SelectionContainer { Text(token) }
         if (webhookPath.isNotBlank()) SelectionContainer { Text(webhookPath, fontSize = 12.sp) }

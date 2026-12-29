@@ -1,6 +1,7 @@
 package io.github.yrmuq.seika
 
 import android.Manifest.permission.*
+import android.net.Uri
 import androidx.activity.compose.*
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.animation.*
@@ -32,6 +33,9 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.input.*
@@ -47,6 +51,7 @@ import java.time.temporal.ChronoUnit
 import kotlin.math.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 
 class Draft(val h: Hub, val a: Account, val chat: String) {
@@ -58,23 +63,39 @@ class Draft(val h: Hub, val a: Account, val chat: String) {
     var shares by mutableStateOf(listOf<Obj>())
     var loaded by mutableStateOf(false)
     var busy by mutableStateOf(false)
+        private set
+    var copying by mutableIntStateOf(0)
+        private set
+    var copied by mutableIntStateOf(0)
+        private set
+    private var detached = false
     private var last = 0L
-    private var write: Job? = null
+    private var revision = 0L
     private val slot = "draft/$chat"
 
     private var original: Obj? = null
 
     fun startEdit(message: Obj) {
-        if (!loaded || busy) return
+        if (!loaded || busy || h.recorder.recording) return
+        val replaced = if (edit.isNotEmpty()) data().stagedPaths() else emptySet()
         val before = original ?: data()
         set(message)
         original = before
         edit = message.id
         editVersion = message.str("edited_at")
-        save()
+        save(replaced)
     }
 
-    fun finishEdit() = set(original ?: Obj())
+    fun cancelContext() {
+        if (busy) return
+        val replaced = if (edit.isNotEmpty()) data().stagedPaths() else emptySet()
+        if (edit.isNotEmpty()) set(original ?: Obj()) else reply = ""
+        save(replaced)
+    }
+
+    fun detach() {
+        detached = true
+    }
 
     private fun data() =
         json(
@@ -88,11 +109,11 @@ class Draft(val h: Hub, val a: Account, val chat: String) {
         )
 
     suspend fun load() {
-        h.db.get(a.key, slot)?.let { set(Obj(it)) }
+        h.draftWrites.withLock { h.db.get(a.key, slot)?.let { set(Obj(it)) } }
         loaded = true
     }
 
-    fun set(obj: Obj) {
+    private fun set(obj: Obj) {
         original = obj.optJSONObject("original")
         text = obj.str("body").ifBlank { obj.str("content") }
         reply = obj.str("reply").ifBlank { obj.str("reply_to") }
@@ -103,6 +124,7 @@ class Draft(val h: Hub, val a: Account, val chat: String) {
     }
 
     fun change(value: String) {
+        if (busy) return
         val action = if (value.length < text.length) "erasing" else "typing"
         text = value
         val now = android.os.SystemClock.elapsedRealtime()
@@ -120,54 +142,172 @@ class Draft(val h: Hub, val a: Account, val chat: String) {
         save()
     }
 
-    fun save() {
+    fun save(released: Set<String> = emptySet()) {
+        if (detached || a.removed || a.signingOut) return
+        val version = ++revision
         val obj = data().toString()
-        write?.cancel()
-        write = h.task { h.db.put(Local(a.key, slot, obj)) }
+        h.task {
+            h.draftWrites.withLock {
+                if (!a.removed && !a.signingOut && (version == revision || released.isNotEmpty()))
+                    h.db.put(Local(a.key, slot, obj))
+            }
+            h.releaseStaged(a, released)
+        }
     }
 
     fun add(obj: Obj) {
+        if (detached || a.removed || a.signingOut || busy) {
+            h.task { h.releaseStaged(a, setOf(obj.str("local"))) }
+            return
+        }
         files = files + obj
         save()
     }
 
-    fun remove(obj: Obj) {
-        files = files - obj
-        save()
-        val path = obj.str("local")
-        if (path.isNotBlank()) {
-            h.listening.stop()
-            File(path).delete()
+    fun importFiles(uris: List<Uri>) {
+        if (busy || detached || uris.isEmpty() || h.recorder.recording) return
+        busy = true
+        copying = uris.size
+        copied = 0
+        val batch = mutableListOf<Obj>()
+        h.task {
+            try {
+                for (uri in uris) {
+                    if (detached || a.removed || a.signingOut) return@task
+                    batch.add(h.attach(a, uri))
+                    copied++
+                }
+                if (detached || a.removed || a.signingOut) return@task
+                files = files + batch
+                save()
+                batch.clear()
+            } finally {
+                busy = false
+                copying = 0
+                h.releaseStaged(a, batch.mapTo(mutableSetOf()) { it.str("local") })
+            }
         }
     }
 
+    fun remove(obj: Obj) {
+        if (busy) return
+        files = files - obj
+        val path = obj.str("local")
+        if (path.isNotBlank()) h.listening.stop()
+        save(if (path.isBlank()) emptySet() else setOf(path))
+    }
+
     fun addShare(obj: Obj) {
+        if (busy) return
         if (shares.none { it.str("kind") == obj.str("kind") && it.id == obj.id }) {
+            draftError("", shares.size + 1)?.let { h.error = it; return }
             shares = shares + obj
             save()
         }
     }
 
     fun removeShare(obj: Obj) {
+        if (busy) return
         shares = shares - obj
         save()
     }
 
     fun send() {
         if (busy || !loaded || (files.isEmpty() && shares.isEmpty() && text.isBlank())) return
+        draftError(text, shares.size)?.let { h.error = it; return }
         busy = true
         val body = data()
         h.task {
             try {
-                write?.join()
-                h.enqueue(a, chat, body)
-                finishEdit()
+                h.draftWrites.withLock { h.enqueue(a, chat, body) }
+                set(original ?: Obj())
                 h.listening.stop()
             } finally {
                 busy = false
             }
         }
     }
+
+    fun recover(row: Local, latest: Obj?) {
+        if (busy || !loaded || detached || h.recorder.recording) return
+        if (edit.isNotBlank() || reply.isNotBlank() || text.isNotEmpty() || files.isNotEmpty() || shares.isNotEmpty()) {
+            h.error = "[SEIKA-MOB-1303] " + t("Send or clear the current draft first")
+            return
+        }
+        busy = true
+        h.task {
+            try {
+                a.sending.withLock {
+                    h.draftWrites.withLock {
+                        if (detached || a.removed || a.signingOut) return@task
+                        val restored = recoverDraft(Obj(row.value), latest)
+                        if (h.db.recover(row, Local(a.key, slot, restored.toString()))) set(restored)
+                        else h.error = "[SEIKA-MOB-1004] " + t("Message pending")
+                    }
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewMessage(d: Draft, row: Local, body: Obj, close: () -> Unit) {
+    val edit = body.str("edit").takeIf { it.isNotBlank() && !body.recoverAsNew() }
+    val expired = body.str("failure") == EXPIRED_EDIT
+    var latest by remember(row) { mutableStateOf<Obj?>(null) }
+    var loading by remember(row) { mutableStateOf(edit != null) }
+    LaunchedEffect(row) {
+        if (edit != null) {
+            try {
+                latest = d.a.list("chats/${d.chat}/messages?id=$edit").singleOrNull()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                d.h.error = "[SEIKA-MOB-1004] " + t("Check the latest message before retrying this edit")
+                close()
+            } finally {
+                loading = false
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(t("Review message")) },
+        text = {
+            Column(Modifier.elasticScroll(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                @Composable fun version(label: String, message: Obj?) {
+                    Text(t(label), fontWeight = FontWeight.Bold)
+                    if (message == null) Text(t("Message unavailable"))
+                    else SelectionContainer {
+                        Text(buildList {
+                            val text = plainPreview(message.draftText())
+                            if (text.isNotBlank()) add(text)
+                            for (file in message.items("attachments")) add(file.str("filename"))
+                            for (card in message.items("shares")) add(card.str("name"))
+                        }.joinToString("\n"))
+                    }
+                }
+                if (body.str("failure") == REVIEW_CHAT) Text(t("This chat was cleared. Review before sending"))
+                if (expired) Text(t("Editing has expired. Use the content for a new message?"))
+                version("On this device", body)
+                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else if (edit != null) version("Latest version", latest)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    d.recover(row, latest)
+                    close()
+                },
+                enabled = !loading && d.loaded && !d.busy && !d.h.recorder.recording,
+            ) {
+                Text(if (expired) t("Create new draft") else t("Return to draft"))
+            }
+        },
+        dismissButton = { TextButton(close) { Text(t("Cancel")) } },
+    )
 }
 
 internal fun historyPosition(key: String, index: Int, offset: Int) =
@@ -199,7 +339,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
     val current = h.selected == id
     val chat = if (current) h.chat else lastChat
     val mic = permission(RECORD_AUDIO)
-    val d = remember(a.key, id) { Draft(h, a, id) }
+    val d = remember(a, id) { Draft(h, a, id) }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var profile by remember { mutableStateOf(false) }
@@ -212,6 +352,9 @@ fun Conversation(h: Hub, a: Account, id: String) {
             lastChat = chat
             lastMessages = messages
         }
+    LaunchedEffect(search, q) {
+        if (search && q.isNotBlank()) list.scrollToItem(0)
+    }
     val filtered =
         remember(messages, q) {
             if (q.isEmpty()) messages.asReversed()
@@ -220,11 +363,9 @@ fun Conversation(h: Hub, a: Account, id: String) {
             }
         }
     val pick =
-        rememberLauncherForActivityResult(OpenMultipleDocuments()) { files ->
-            h.task { for (file in files) d.add(h.attach(a, file)) }
-        }
+        rememberLauncherForActivityResult(OpenMultipleDocuments()) { files -> d.importFiles(files) }
     LaunchedEffect(d) { d.load() }
-    DisposableEffect(d) { onDispose { h.recorder.stop() } }
+    DisposableEffect(d) { onDispose { d.detach(); h.recorder.stop() } }
     val sameCall = h.calls.owner === a && h.calls.chat == id
     if (profile && chat != null) Profile(h, a, chat) { profile = false }
     fun back() {
@@ -395,6 +536,25 @@ fun Conversation(h: Hub, a: Account, id: String) {
         Modifier.fillMaxSize().then(if (profile) Modifier.blur(4.dp) else Modifier).background(scheme.background),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        if (current && search && q.isNotBlank()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp).heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val summary = when {
+                    h.hasOlder -> t("Matches in loaded messages")
+                    filtered.isEmpty() -> t("Nothing found")
+                    else -> t("Matches")
+                }
+                Text(
+                    if (filtered.isEmpty() && !h.hasOlder) summary else "$summary · ${filtered.size}",
+                    Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                )
+                if (h.hasOlder) TextButton({ earlier() }, enabled = !h.loadingOlder) {
+                    Text(t(if (h.loadingOlder) "Searching…" else "Search earlier"))
+                }
+            }
+        }
         Box(Modifier.weight(1f).widthIn(max = 1000.dp)) {
             LazyColumn(
                 Modifier.fillMaxSize().stretchChatList(list, reverseLayout = true),
@@ -454,6 +614,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
             val (row, body) = pending.first()
             val failed = body.has("failure")
             var cancel by remember(row.slot) { mutableStateOf(false) }
+            var review by remember(row) { mutableStateOf(false) }
             Row(
                 Modifier.widthIn(max = 976.dp).fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 4.dp)
@@ -467,8 +628,12 @@ fun Conversation(h: Hub, a: Account, id: String) {
                             .str("failure")
                             .takeIf { failed && it.isNotBlank() }
                             ?.let {
-                                if (it == "review-edit") " · " + t("Check the latest message before retrying this edit")
-                                else " ($it)"
+                                when (it) {
+                                    REVIEW_EDIT -> " · " + t("Check the latest message before retrying this edit")
+                                    REVIEW_CHAT -> " · " + t("This chat was cleared. Review before sending")
+                                    EXPIRED_EDIT -> " · " + t("Edit window expired")
+                                    else -> " ($it)"
+                                }
                             }
                             .orEmpty()
                     Text(
@@ -477,18 +642,18 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         fontSize = s.metric("time").sp,
                     )
                     Text(
-                        body.str("body").ifBlank { body.str("content") }.ifBlank {
-                            body.items("attachments").firstOrNull()?.str("filename")
-                                ?: body.items("shares").firstOrNull()?.str("name").orEmpty()
-                        },
+                        remember(row) { body.pendingPreview() },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Tool(LineIcons.RefreshCw, "Retry sending") { h.task { h.flush(a, only = row.slot) } }
+                if (failed) Tool(LineIcons.Pencil, "Review message") { review = true }
+                if (!body.needsReview())
+                    Tool(LineIcons.RefreshCw, "Retry sending") { h.task { h.flush(a, only = row.slot) } }
                 Tool(LineIcons.X, "Cancel") { cancel = true }
             }
             if (cancel) Confirm(t("Cancel sending"), { cancel = false }) { h.discard(a, row) }
+            if (review) ReviewMessage(d, row, body) { review = false }
         }
         var focused by remember(d) { mutableStateOf(false) }
         val fieldColor = scheme.surfaceContainer
@@ -502,6 +667,14 @@ fun Conversation(h: Hub, a: Account, id: String) {
                     .border(1.dp, border, RoundedCornerShape(18.dp))
                     .padding(4.dp),
             ) {
+            if (d.copying > 0) {
+                Text(
+                    t("Copying files") + " · ${d.copied}/${d.copying}",
+                    Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    color = scheme.onSurfaceVariant,
+                )
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
             if (d.reply.isNotEmpty() || d.edit.isNotEmpty())
                 Row(
                     Modifier.padding(4.dp)
@@ -530,10 +703,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
                         color = scheme.onSurface,
                         fontSize = s.metric("preview").sp,
                     )
-                    Tool(LineIcons.X, "Close") {
-                        if (d.edit.isNotEmpty()) d.finishEdit() else d.reply = ""
-                        d.save()
-                    }
+                    Tool(LineIcons.X, "Close") { d.cancelContext() }
                 }
             if (d.files.isNotEmpty() || d.shares.isNotEmpty())
                 Row(Modifier.heightIn(max = 160.dp).horizontalScroll(rememberScrollState())) {
@@ -629,6 +799,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
             ) {
                 Box {
                     Tool(LineIcons.Paperclip, "Attach", scheme.onSurfaceVariant) {
+                        if (d.busy || h.recorder.recording) return@Tool
                         if (shareGroups.isEmpty() && shareBots.isEmpty()) pick.launch(arrayOf("*/*"))
                         else plusMenu = !plusMenu
                     }
@@ -703,7 +874,20 @@ fun Conversation(h: Hub, a: Account, id: String) {
                 }
                 val empty = d.text.isBlank() && d.files.isEmpty() && d.shares.isEmpty()
                 val action = if (!empty) Modifier.clickable(enabled = !d.busy && !rec.recording) { d.send() }
-                    else Modifier.pointerInput(d) {
+                    else Modifier.semantics {
+                        onClick(label = t("Start recording")) {
+                            if (d.busy || rec.recording) return@onClick false
+                            mic {
+                                if (h.selected == id && h.active === a && !d.busy && !rec.recording &&
+                                    d.text.isBlank() && d.files.isEmpty() && d.shares.isEmpty()) {
+                                    h.listening.stop()
+                                    rec.start(a, d::add)
+                                    rec.fixed = true
+                                }
+                            }
+                            true
+                        }
+                    }.pointerInput(d) {
                         awaitEachGesture {
                             val start = awaitFirstDown()
                             start.consume()
@@ -986,6 +1170,13 @@ internal fun Bubble(
                 Column(
                     Modifier.then(if (hasButtons) Modifier.fillMaxWidth() else Modifier)
                         .clip(shape).background(background)
+                        .semantics {
+                            onLongClick(label = t("Message actions")) {
+                                tapPos = Offset.Zero
+                                menu = true
+                                true
+                            }
+                        }
                         .pointerInput(m.id) {
                             detectTapGestures(
                                 onLongPress = { pos ->
@@ -1130,8 +1321,10 @@ internal fun Bubble(
                     TouchMenu(menu, { menu = false }) {
                         if (chat?.optBoolean("peer_deleted") != true) ActionRow("Reply", LineIcons.Reply, sheet = true) {
                             menu = false
-                            d.reply = m.id
-                            d.save()
+                            if (!d.busy && d.loaded) {
+                                d.reply = m.id
+                                d.save()
+                            }
                         }
                         if (text.isNotBlank()) {
                             ActionRow("Copy", LineIcons.Copy, sheet = true) {

@@ -1,9 +1,6 @@
 package io.github.yrmuq.seika
 
 import androidx.activity.compose.BackHandler
-import java.io.File
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -77,7 +74,7 @@ internal fun muteClock(chats: List<Obj>): Long {
 internal fun SegmentedPill(
     labels: List<String>,
     selected: Int,
-    position: Float = selected.toFloat(),
+    position: () -> Float = { selected.toFloat() },
     modifier: Modifier = Modifier,
     s: Settings = LocalContext.current.hub.config,
     onSelect: (Int) -> Unit,
@@ -107,7 +104,7 @@ internal fun SegmentedPill(
         Box(
             Modifier.matchParentSize().padding(vertical = 5.dp).drawBehind {
                 val width = size.width / count
-                val x = position.coerceIn(0f, (count - 1).toFloat())
+                val x = position().coerceIn(0f, (count - 1).toFloat())
                 val page = if (layoutDirection == LayoutDirection.Rtl) count - 1 - x else x
                 drawRoundRect(pill, Offset(page * width, 0f), Size(width, size.height), CornerRadius(size.height / 2))
             }
@@ -440,21 +437,31 @@ internal fun Hub.clearAlerts(a: Account, ids: List<String>) {
 
 internal suspend fun Hub.cancelQueued(a: Account, ids: List<String>) {
     val removed = db.removeOutgoing(a.key, ids)
-    withContext(Dispatchers.IO) {
-        for (row in removed) {
-            for (file in Obj(row.value).items("attachments")) {
-                val path = file.str("local")
-                if (path.isNotBlank() && isInsideStaging(File(path), staging(a))) File(path).delete()
-            }
-        }
-    }
+    releaseStaged(a, removed.flatMapTo(mutableSetOf()) { Obj(it.value).stagedPaths() })
 }
 
-internal suspend fun Hub.clearLocalChats(a: Account, ids: List<String>) {
-    a.sending.withLock { cancelQueued(a, ids) }
+internal suspend fun Hub.clearLocalChats(a: Account, ids: List<String>, remote: Boolean = false) {
     if (active === a) {
         if (selected in ids) open("")
         chats = chats.filterNot { it.id in ids }
+    }
+    a.sending.withLock {
+        draftWrites.withLock {
+            if (remote) {
+                for (row in db.queue(a.key)) {
+                    val draft = Obj(row.value)
+                    if (draft.str("chat") in ids)
+                        db.put(row.copy(value = draft.put("failure", REVIEW_CHAT).toString()))
+                }
+            } else cancelQueued(a, ids)
+            val paths = mutableSetOf<String>()
+            for (id in ids) {
+                db.get(a.key, "draft/$id")?.let { paths.addAll(Obj(it).stagedPaths()) }
+                db.delete(a.key, "draft/$id")
+                db.delete(a.key, "read/$id")
+            }
+            releaseStaged(a, paths)
+        }
     }
     db.get(a.key, "chats")?.let { cached ->
         val kept = JSONArray(cached).objects().filterNot { it.id in ids }
@@ -462,7 +469,6 @@ internal suspend fun Hub.clearLocalChats(a: Account, ids: List<String>) {
     }
     for (id in ids) {
         db.delete(a.key, "history/$id")
-        db.delete(a.key, "draft/$id")
         config[a.key + ".position." + id] = ""
     }
 }

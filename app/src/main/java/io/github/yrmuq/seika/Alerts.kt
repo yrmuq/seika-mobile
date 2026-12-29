@@ -10,19 +10,18 @@ import android.media.*
 import android.os.IBinder
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.work.WorkManager
 import java.io.File
 import java.nio.ByteBuffer
 import java.time.Instant
-import java.util.UUID
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.unifiedpush.android.connector.*
 import org.unifiedpush.android.connector.data.*
 
 private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 private const val ONGOING = 22
-
-private fun notificationTime(raw: String?): Instant? =
-    if (raw.isNullOrBlank()) null else runCatching { Instant.parse(raw) }.getOrNull()
 
 internal class NotificationReads {
     private class Cursor(val raw: String, val at: Instant)
@@ -51,13 +50,18 @@ internal class NotificationReads {
 class Alerts(val h: Hub) {
     private val app = h.app
     private val nm = app.getSystemService(NotificationManager::class.java)
-    private class Pending(val account: String, val chat: String, var createdAt: Instant?, val job: Job)
+    private class Pending(val account: String, val chat: String, val tag: String, val deadline: Long,
+        var createdAt: Instant?, val job: Deferred<Boolean>)
     private class Posted(val chat: String, val tag: String, val createdAt: Instant)
     private val reads = NotificationReads()
     private val waiting = mutableMapOf<String, Pending>()
     private val posted = linkedMapOf<String, Posted>()
-    private val rings = mutableSetOf<String>()
+    private val rings = linkedMapOf<String, Incoming>()
     private val cancelled = linkedSetOf<String>()
+    private val prefs = app.getSharedPreferences("alerts", Context.MODE_PRIVATE)
+    private val reconnecting = mutableSetOf<Account>()
+    private val modes = mutableMapOf<String, DeliveryChoice>()
+    private val registrations = mutableMapOf<String, Mutex>()
 
     private val appName by lazy { app.applicationInfo.loadLabel(app.packageManager).toString() }
 
@@ -120,10 +124,12 @@ class Alerts(val h: Hub) {
         val i =
             Intent(app, Main::class.java)
                 .setAction(action)
+                .setIdentifier(a.key + chat + call)
                 .putExtra("nonce", h.nonce)
                 .putExtra("account", a.key)
                 .putExtra("chat", chat)
                 .putExtra("call", call)
+                .putExtra("offered_at", android.os.SystemClock.elapsedRealtime())
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         return PendingIntent.getActivity(app, (a.key + chat + call + action).hashCode(), i, FLAGS)
     }
@@ -159,14 +165,25 @@ class Alerts(val h: Hub) {
     fun clearAccount(a: Account) {
         reads.clear(a.key)
         cancelPending { it.account == a.key }
+        reconnecting.remove(a)
+        modes.remove(a.key)
+        registrations.remove(a.key)
+        WorkManager.getInstance(app).cancelAllWorkByTag("alerts/" + a.key)
+        prefs.edit().remove(a.key).remove(a.key + ".seen").apply()
         posted.entries.removeAll { it.key.startsWith(a.key + ":") }
-        h.incoming?.takeIf { it.account === a }?.let { cancelCall(a, it.call) }
+        rings.values.filter { it.account.key == a.key }.forEach { cancelCall(a, it.call) }
         runCatching {
             nm.activeNotifications.filter { it.tag?.startsWith(a.key) == true }
                 .forEach { nm.cancel(it.tag, it.id) }
         }
         File(app.cacheDir, "notify_media").listFiles()?.filter { it.name.startsWith(a.key + "_") }
             ?.forEach { it.delete() }
+    }
+
+    fun replaced(a: Account) {
+        reconnecting.remove(a)
+        cancelPending { it.account == a.key }
+        rings.values.filter { it.account === a }.forEach { cancelCall(a, it.call, false) }
     }
 
     private fun cancelPending(matches: (Pending) -> Boolean) {
@@ -182,6 +199,7 @@ class Alerts(val h: Hub) {
 
     fun syncReads(a: Account, chats: List<Obj>) {
         if (a.removed || a.signingOut) return
+        checkpoint(a, chats)
         var changed = false
         for (chat in chats) {
             val own = chat.items("members").find { it.str("user_id") == a.uid }
@@ -217,6 +235,9 @@ class Alerts(val h: Hub) {
 
     fun dismiss(a: Account, id: String) {
         cancelPending { it.account == a.key && it.chat == id }
+        rings.values.filter { it.account.key == a.key && it.chat == id }
+            .forEach { cancelCall(a, it.call, false) }
+        posted.entries.removeAll { (key, entry) -> key.startsWith(a.key + ":") && entry.chat == id }
         nm.cancel(a.key + id, 2)
         runCatching {
             nm.activeNotifications
@@ -229,24 +250,143 @@ class Alerts(val h: Hub) {
         }
     }
 
+    fun deleted(a: Account, chat: String, item: String) {
+        if (item.isBlank()) return
+        val delivery = a.key + ":" + item
+        waiting.remove(delivery)?.job?.cancel()
+        val latest = posted.filterKeys { it.startsWith(a.key + ":") }.entries.associateBy { it.value.tag }
+        val record = posted.remove(delivery)
+        if (record != null && latest[record.tag]?.key == delivery) nm.cancel(record.tag, 2)
+        // The system can outlive our process. Never retract a newer replacement in the same group.
+        runCatching {
+            for (entry in nm.activeNotifications) {
+                val extras = entry.notification.extras
+                if (entry.id == 2 && entry.tag !in latest && extras.getString("account") == a.key &&
+                    extras.getString("chat") == chat && extras.getString("message_id") == item)
+                    nm.cancel(entry.tag, 2)
+            }
+        }
+        rememberDelivery(a, item)
+    }
+
+    private fun seen(a: Account, item: String) =
+        prefs.getString(a.key + ".seen", "").orEmpty().split(',').contains(item)
+
+    private fun rememberDelivery(a: Account, item: String) {
+        val key = a.key + ".seen"
+        val recent = prefs.getString(key, "").orEmpty().split(',').filter { it.isNotBlank() && it != item }
+        prefs.edit().putString(key, (recent.takeLast(511) + item).joinToString(",")).apply()
+    }
+
+    fun reconnect(a: Account) {
+        if (h.config.mode(a) != "websocket" || !reconnecting.add(a)) return
+        // Normally the existing chat-list request supplies the snapshot. Retry if it fails.
+        h.scope.launch {
+            delay(5000)
+            if (a in reconnecting && !a.removed && !a.signingOut)
+                AlertEvent(a.key, "", "", "snapshot").enqueue(app)
+        }
+    }
+
+    private fun checkpoint(a: Account, chats: List<Obj>) {
+        val recover = reconnecting.remove(a) && h.config.mode(a) == "websocket"
+        // The launch-time HTTP request can finish before the socket opens.
+        // Leave the last connected snapshot intact for recovery in that case.
+        if (!recover && h.config.mode(a) == "websocket" && !h.connectedTo(a)) return
+        val previous = if (recover) prefs.getString(a.key, null)?.let {
+            runCatching { Obj(it) }.getOrNull()
+        } else null
+        val now = Instant.now()
+        val snapshot = json("observed" to now.toString())
+        for (chat in chats) {
+            val call = chat.str("active_call_id")
+            val latest = chat.str("last_message_at")
+            snapshot.put(chat.id, latest)
+            if (previous == null) continue
+            if (!chat.muted() && call.isNotBlank() && !seen(a, "call/$call")) {
+                AlertEvent(a.key, chat.id, call, "call.recover").enqueue(app, urgent = true)
+            }
+            if (chat.optInt("unread_count") <= 0) continue
+            val since = notificationTime(previous.str(chat.id))
+                ?: notificationTime(previous.str("observed")) ?: continue
+            val at = notificationTime(latest) ?: continue
+            if (at > since && at > now.minusSeconds(86400) && !reads.covers(a.key, chat.id, at))
+                AlertEvent(a.key, chat.id, latest, "gap", created = since.toString()).enqueue(app)
+        }
+        prefs.edit().putString(a.key, snapshot.toString()).apply()
+    }
+
     fun message(
         a: Account,
         id: String,
         item: String,
         priority: String = "",
-        pushTitle: String = "",
-        pushBody: String = "",
-        imageUrl: String = "",
         collapse: String = "",
         bypassMute: Boolean = false,
         createdAt: String = "",
     ) {
-        if (!h.ready || a.removed || a.signingOut || item.isEmpty() || priority == "silent") return
+        val event = AlertEvent(a.key, id, item, "message.created", priority, collapse, bypassMute, createdAt)
+        h.scope.launch {
+            if (!post(a, event)) event.enqueue(app)
+        }
+    }
+
+    internal suspend fun process(a: Account, event: AlertEvent): Boolean {
+        if (a.removed || a.signingOut || a.key != event.account) return true
+        when (event.type) {
+            "message.created" -> return post(a, event)
+            "snapshot" -> if (h.config.mode(a) == "websocket") {
+                val list = a.list("chats")
+                if (a.removed || a.signingOut) return true
+                reconnecting.add(a)
+                syncReads(a, list)
+            }
+            "gap" -> {
+                val since = notificationTime(event.created) ?: return true
+                val chat = Obj(a.request("chats/${event.chat}"))
+                if (chat.optInt("unread_count") <= 0) return true
+                val items = a.list("chats/${event.chat}/messages?limit=20")
+                val cutoff = maxOf(since, Instant.now().minusSeconds(86400))
+                val missed = recoveredAlerts(items, cutoff, a.uid, chat.str("kind") == "group", chat.muted())
+                for (m in missed) {
+                    if (a.removed || a.signingOut) return true
+                    if (seen(a, m.id) || reads.covers(a.key, event.chat, notificationTime(m.str("created_at"))))
+                        continue
+                    AlertEvent(a.key, event.chat, m.id, "message.created",
+                        m.str("priority"), m.str("collapse"), m.optBoolean("bypass_mute"),
+                        m.str("created_at"), event.queued).enqueue(app)
+                }
+            }
+            "transport" -> {
+                if (wanted(a) == "websocket") registerNow(a, "websocket", a.key, ticket(a))
+            }
+            "unifiedpush" -> {
+                val issued = event.item.toLongOrNull() ?: return true
+                val endpoint = choice(a).pendingEndpoint(issued) ?: return true
+                registerNow(a, "unifiedpush", endpoint, issued)
+            }
+            "call.ended", "call.answered" -> cancelCall(a, event.item, event.type == "call.ended")
+            "call.ringing", "call.recover" -> {
+                val name = verifiedCaller(a, event.chat, event.item, event.type == "call.recover")
+                if (name != null && !event.expired(System.currentTimeMillis()))
+                    ring(a, event.chat, event.item, name)
+            }
+        }
+        return true
+    }
+
+    private suspend fun post(a: Account, event: AlertEvent): Boolean {
+        val id = event.chat
+        val item = event.item
+        val priority = event.priority
+        val collapse = event.collapse
+        val bypassMute = event.bypassMute
+        if (!h.ready || a.removed || a.signingOut || item.isEmpty() || priority == "silent") return true
         val delivery = a.key + ":" + item
-        if (delivery in posted) return
+        if (delivery in posted || seen(a, item)) return true
         val critical = priority == "critical"
-        val sent = notificationTime(createdAt)
-        if (reads.covers(a.key, id, sent)) return
+        val sent = notificationTime(event.created)
+        if (reads.covers(a.key, id, sent)) return true
         val isGroupHint = h.active === a && h.chats.find { it.id == id }?.str("kind") == "group"
         val waitTag =
             when {
@@ -255,248 +395,309 @@ class Alerts(val h: Hub) {
                 isGroupHint -> a.key + id
                 else -> a.key + ":msg:" + item
             }
-        synchronized(waiting) {
-            val previous = waiting[waitTag]?.createdAt
-            if (previous != null && sent != null && previous > sent) return
-            waiting.remove(waitTag)?.job
-        }?.cancel()
-        val job =
-            h.scope.launch(start = CoroutineStart.LAZY) {
-                try {
-                    if (!critical) delay(1400)
-                    runCatching {
-                        val chat = Obj(a.request("chats/$id"))
-                        if ((!(critical && bypassMute) && chat.muted()) || chat.optInt("unread_count") == 0)
-                            return@launch
-                        val m =
-                            a.list("chats/$id/messages?id=$item&limit=1").find { it.id == item }
-                                ?: a.list("chats/$id/messages?limit=20").find { it.id == item }
-                                ?: return@launch
-                        val created = Instant.parse(m.str("created_at"))
-                        val current = coroutineContext[Job]
-                        synchronized(waiting) {
-                            waiting[waitTag]?.takeIf { it.job === current }?.createdAt = created
-                        }
-                        val read =
-                            chat
-                                .items("members")
-                                .find { it.str("user_id") == a.uid }
-                                ?.str("last_read_at")
-                        if (
-                            reads.covers(a.key, id, created) ||
-                                (!read.isNullOrEmpty() && !Instant.parse(read).isBefore(created))
-                        )
-                            return@launch
-                        channels()
-                        val level = h.config.number(a.key + ".privacy", 0)
-                        val styleMode = h.config["notification_style"].ifBlank { "a" }
-                        val sender = m.str("sender_name").ifBlank { appName }
-                        val msgTitle = m.str("title").trim()
-                        val localBody = plainPreview(m.str("body"), t("Spoiler"), t("Hidden"))
-                        val (headerLine, bodyText) =
-                            formatNotificationText(msgTitle, localBody, pushBody, t("Attachment"))
-                        val isGroup = chat.str("kind") == "group"
-                        val groupName = chat.str("name").ifBlank { t("Group") }
-                        val displayBody = if (level == 0) bodyText else t("New message")
-                        val collapsedBody =
-                            if (level == 0) collapseNotificationLine(bodyText)
-                            else t("New message")
-                        val contentTitle =
-                            when {
-                                level >= 2 -> appName
-                                isGroup && level == 0 && headerLine.isNotEmpty() ->
-                                    "$groupName · $sender: $headerLine"
-                                isGroup -> "$groupName · $sender"
-                                level == 0 && headerLine.isNotEmpty() -> "$sender: $headerLine"
-                                else -> sender
-                            }
-                        val sentAt = created.toEpochMilli()
-                        val builder =
-                            Notification.Builder(app, if (critical) "critical" else if (priority == "high") "high" else "messages")
-                                .setSmallIcon(R.drawable.status)
-                                .setContentTitle(contentTitle)
-                                .setContentText(collapsedBody)
-                                .setWhen(sentAt)
-                                .setShowWhen(true)
-                                .setAutoCancel(true)
-                                .setContentIntent(intent(a, id))
-                                .setVisibility(Notification.VISIBILITY_PRIVATE)
-                                .addExtras(
-                                    android.os.Bundle().apply {
-                                        putString("account", a.key)
-                                        putString("chat", id)
-                                        putString("created_at", created.toString())
-                                    }
-                                )
-                        if (level < 2) withContext(Dispatchers.IO) {
-                            val botId = m.str("sender_bot_id")
-                            val userId = m.str("sender_user_id")
-                            val avatarPath =
-                                when {
-                                    botId.isNotBlank() -> {
-                                        val botEntry =
-                                            chat.items("bots").find { it.str("bot_id") == botId }
-                                        botEntry?.str("avatar_url").orEmpty().ifBlank {
-                                            if (botEntry == null) "/api/v1/bots/$botId/avatar"
-                                            else ""
-                                        }
-                                    }
-                                    userId.isNotBlank() ->
-                                        chat
-                                            .items("members")
-                                            .find { it.str("user_id") == userId }
-                                            ?.str("avatar_url")
-                                            .orEmpty()
-                                    else -> ""
-                                }
-                            val avatarBitmap =
-                                avatarPath
-                                    .takeIf { it.isNotBlank() }
-                                    ?.let { path ->
-                                        runCatching { AvatarCache.loadBytes(app, a, path) }.getOrNull()
-                                            ?.let { bytes -> circleAvatar(bytes) }
-                                    } ?: monogramAvatar(sender)
-                            val mediaBytes: ByteArray? =
-                                if (level == 0) {
-                                    val imageFileId = m.str("image_file")
-                                    val imageAttId =
-                                        m.items("attachments")
-                                            .firstOrNull { isImageAttachment(it) }
-                                            ?.id
-                                            .orEmpty()
-                                    val posterUrl = imageUrl.ifBlank { m.str("image_url") }
-                                    when {
-                                        imageFileId.isNotBlank() ->
-                                            runCatching { notificationBytes(a.file(app, imageFileId)) }
-                                                .getOrNull()
-                                        imageAttId.isNotBlank() ->
-                                            runCatching { notificationBytes(a.file(app, imageAttId)) }
-                                                .getOrNull()
-                                        h.config.flag("external", true) && posterUrl.isNotBlank() && web(posterUrl) ->
-                                            runCatching { linkMedia(posterUrl, true, true)?.image }
-                                                .getOrNull()
-                                        else -> null
-                                    }
-                                } else null
-                            if (styleMode == "b") {
-                                val mePerson =
-                                    Person.Builder()
-                                        .setName(a.user.str("display_name").ifBlank { appName })
-                                        .setKey(a.uid.ifBlank { a.key })
-                                        .build()
-                                val senderKey =
-                                    when {
-                                        botId.isNotBlank() -> "bot:$botId"
-                                        userId.isNotBlank() -> "user:$userId"
-                                        else -> "sender:$sender"
-                                    }
-                                val senderLabel =
-                                    if (level == 0 && headerLine.isNotEmpty())
-                                        "$sender: $headerLine"
-                                    else sender
-                                val senderPerson =
-                                    Person.Builder()
-                                        .setName(senderLabel)
-                                        .setKey(senderKey)
-                                        .setIcon(Icon.createWithBitmap(avatarBitmap))
-                                        .build()
-                                val style = Notification.MessagingStyle(mePerson)
-                                if (isGroup) {
-                                    style
-                                        .setGroupConversation(true)
-                                        .setConversationTitle(groupName)
-                                }
-                                val saved =
-                                    mediaBytes?.let { saveNotificationMedia(app, a.key + "_" + item, it) }
-                                if (saved != null) {
-                                    if (displayBody.isNotBlank()) {
-                                        style.addMessage(
-                                            Notification.MessagingStyle.Message(
-                                                displayBody,
-                                                sentAt,
-                                                senderPerson,
-                                            )
-                                        )
-                                    }
-                                    style.addMessage(
-                                        Notification.MessagingStyle.Message(
-                                                collapsedBody.ifBlank { t("Attachment") },
-                                                sentAt,
-                                                senderPerson,
-                                            )
-                                            .setData(saved.second, saved.first)
-                                    )
-                                } else {
-                                    style.addMessage(
-                                        Notification.MessagingStyle.Message(
-                                            displayBody,
-                                            sentAt,
-                                            senderPerson,
-                                        )
-                                    )
-                                }
-                                builder.setStyle(style)
-                            } else {
-                                builder.setLargeIcon(avatarBitmap)
-                                val pictureBmp = mediaBytes?.let { decodeNotificationPicture(it) }
-                                if (pictureBmp != null) {
-                                    builder.setStyle(
-                                        Notification.BigPictureStyle()
-                                            .bigPicture(pictureBmp)
-                                            .setBigContentTitle(contentTitle)
-                                            .setSummaryText(collapsedBody)
-                                    )
-                                } else {
-                                    builder.setStyle(
-                                        Notification.BigTextStyle()
-                                            .setBigContentTitle(contentTitle)
-                                            .bigText(displayBody)
-                                    )
-                                }
-                            }
-                        }
-                        val notifyTag =
-                            when {
-                                collapse.isNotBlank() -> a.key + ":" + id + ":" + collapse
-                                isGroup -> a.key + id
-                                else -> a.key + ":msg:" + item
-                            }
-                        coroutineContext.ensureActive()
-                        if (a.removed || a.signingOut || delivery in posted ||
-                            reads.covers(a.key, id, created)) return@launch
-                        if ((isGroup || collapse.isNotBlank()) &&
-                            posted.values.any { it.tag == notifyTag && it.createdAt > created }) return@launch
-                        nm.notify(notifyTag, 2, builder.build())
-                        posted[delivery] = Posted(id, notifyTag, created)
-                        if (posted.size > 512) posted.remove(posted.keys.first())
+        waiting[delivery]?.let { return waitFor(it.job) }
+        val now = android.os.SystemClock.elapsedRealtime()
+        val previous = waiting.values.firstOrNull { it.tag == waitTag && it.deadline > now }
+        if (sent != null && previous?.createdAt?.isAfter(sent) == true) return true
+        val deadline = notificationDeadline(now, previous?.deadline, critical)
+        previous?.job?.cancel()
+        val job = h.scope.async(start = CoroutineStart.LAZY) {
+            try {
+                delay((deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0))
+                val chat = Obj(a.request("chats/$id"))
+                if ((!(critical && bypassMute) && chat.muted()) || chat.optInt("unread_count") == 0)
+                    return@async true
+                val m = a.list("chats/$id/messages?id=$item&limit=1").find { it.id == item }
+                    ?: return@async true
+                val created = Instant.parse(m.str("created_at"))
+                waiting[delivery]?.createdAt = created
+                val read = chat.items("members").find { it.str("user_id") == a.uid }?.str("last_read_at")
+                if (reads.covers(a.key, id, created) || notificationTime(read)?.isBefore(created) == false)
+                    return@async true
+                channels()
+                val level = h.config.number(a.key + ".privacy", 0)
+                val styleMode = h.config["notification_style"].ifBlank { "a" }
+                val sender = m.str("sender_name").ifBlank { appName }
+                val msgTitle = m.str("title").trim()
+                val localBody = plainPreview(m.str("body"), t("Spoiler"), t("Hidden"))
+                val (headerLine, bodyText) =
+                    formatNotificationText(msgTitle, localBody, "", t("Attachment"))
+                val isGroup = chat.str("kind") == "group"
+                val groupName = chat.str("name").ifBlank { t("Group") }
+                val displayBody = if (level == 0) bodyText else t("New message")
+                val collapsedBody =
+                    if (level == 0) collapseNotificationLine(bodyText)
+                    else t("New message")
+                val contentTitle =
+                    when {
+                        level >= 2 -> appName
+                        isGroup && level == 0 && headerLine.isNotEmpty() ->
+                            "$groupName · $sender: $headerLine"
+                        isGroup -> "$groupName · $sender"
+                        level == 0 && headerLine.isNotEmpty() -> "$sender: $headerLine"
+                        else -> sender
                     }
-                } finally {
-                    val current = coroutineContext[Job]
-                    synchronized(waiting) {
-                        if (waiting[waitTag]?.job === current) waiting.remove(waitTag)
+                val sentAt = created.toEpochMilli()
+                val builder =
+                    Notification.Builder(app, if (critical) "critical" else if (priority == "high") "high" else "messages")
+                        .setSmallIcon(R.drawable.status)
+                        .setContentTitle(contentTitle)
+                        .setContentText(collapsedBody)
+                        .setWhen(sentAt)
+                        .setShowWhen(true)
+                        .setAutoCancel(true)
+                        .setContentIntent(intent(a, id))
+                        .setVisibility(Notification.VISIBILITY_PRIVATE)
+                        .addExtras(
+                            android.os.Bundle().apply {
+                                putString("account", a.key)
+                                putString("chat", id)
+                                putString("message_id", item)
+                                putString("created_at", created.toString())
+                            }
+                        )
+                val notifyTag =
+                    when {
+                        collapse.isNotBlank() -> a.key + ":" + id + ":" + collapse
+                        isGroup -> a.key + id
+                        else -> a.key + ":msg:" + item
+                    }
+                coroutineContext.ensureActive()
+                if (a.removed || a.signingOut || delivery in posted || seen(a, item) ||
+                    reads.covers(a.key, id, created)) return@async true
+                if ((isGroup || collapse.isNotBlank()) &&
+                    posted.values.any { it.tag == notifyTag && it.createdAt > created }) return@async true
+                nm.notify(notifyTag, 2, builder.build())
+                val record = Posted(id, notifyTag, created)
+                posted[delivery] = record
+                if (posted.size > 512) posted.remove(posted.keys.first())
+                rememberDelivery(a, item)
+                if (level >= 2) return@async true
+                withContext(Dispatchers.IO) {
+                    val botId = m.str("sender_bot_id")
+                    val userId = m.str("sender_user_id")
+                    val avatarPath =
+                        when {
+                            botId.isNotBlank() -> {
+                                val botEntry =
+                                    chat.items("bots").find { it.str("bot_id") == botId }
+                                botEntry?.str("avatar_url").orEmpty().ifBlank {
+                                    if (botEntry == null) "/api/v1/bots/$botId/avatar"
+                                    else ""
+                                }
+                            }
+                            userId.isNotBlank() ->
+                                chat
+                                    .items("members")
+                                    .find { it.str("user_id") == userId }
+                                    ?.str("avatar_url")
+                                    .orEmpty()
+                            else -> ""
+                        }
+                    val avatarBitmap =
+                        avatarPath
+                            .takeIf { it.isNotBlank() }
+                            ?.let { path ->
+                                runCatching { AvatarCache.loadBytes(app, a, path) }.getOrNull()
+                                    ?.let { bytes -> circleAvatar(bytes) }
+                            } ?: monogramAvatar(sender)
+                    val mediaBytes: ByteArray? =
+                        if (level == 0) {
+                            val imageFileId = m.str("image_file")
+                            val imageAtt =
+                                m.items("attachments")
+                                    .firstOrNull { isImageAttachment(it) }
+
+                            val posterUrl = m.str("image_url")
+                            when {
+                                imageFileId.isNotBlank() ->
+                                    runCatching { notificationBytes(a.file(app, imageFileId, NOTIFICATION_BYTES)) }
+                                        .getOrNull()
+                                imageAtt != null && imageAtt.optLong("size_bytes") <= NOTIFICATION_BYTES ->
+                                    runCatching { notificationBytes(a.file(app, imageAtt.id, NOTIFICATION_BYTES)) }
+                                        .getOrNull()
+                                h.config.flag("external", true) && posterUrl.isNotBlank() && web(posterUrl) ->
+                                    runCatching { linkMedia(posterUrl, true, true)?.image }
+                                        .getOrNull()
+                                else -> null
+                            }
+                        } else null
+                    if (styleMode == "b") {
+                        val mePerson =
+                            Person.Builder()
+                                .setName(a.user.str("display_name").ifBlank { appName })
+                                .setKey(a.uid.ifBlank { a.key })
+                                .build()
+                        val senderKey =
+                            when {
+                                botId.isNotBlank() -> "bot:$botId"
+                                userId.isNotBlank() -> "user:$userId"
+                                else -> "sender:$sender"
+                            }
+                        val senderLabel =
+                            if (level == 0 && headerLine.isNotEmpty())
+                                "$sender: $headerLine"
+                            else sender
+                        val senderPerson =
+                            Person.Builder()
+                                .setName(senderLabel)
+                                .setKey(senderKey)
+                                .setIcon(Icon.createWithBitmap(avatarBitmap))
+                                .build()
+                        val style = Notification.MessagingStyle(mePerson)
+                        if (isGroup) {
+                            style
+                                .setGroupConversation(true)
+                                .setConversationTitle(groupName)
+                        }
+                        val saved =
+                            mediaBytes?.let { saveNotificationMedia(app, a.key + "_" + item, it) }
+                        if (saved != null) {
+                            if (displayBody.isNotBlank()) {
+                                style.addMessage(
+                                    Notification.MessagingStyle.Message(
+                                        displayBody,
+                                        sentAt,
+                                        senderPerson,
+                                    )
+                                )
+                            }
+                            style.addMessage(
+                                Notification.MessagingStyle.Message(
+                                        collapsedBody.ifBlank { t("Attachment") },
+                                        sentAt,
+                                        senderPerson,
+                                    )
+                                    .setData(saved.second, saved.first)
+                            )
+                        } else {
+                            style.addMessage(
+                                Notification.MessagingStyle.Message(
+                                    displayBody,
+                                    sentAt,
+                                    senderPerson,
+                                )
+                            )
+                        }
+                        builder.setStyle(style)
+                    } else {
+                        builder.setLargeIcon(avatarBitmap)
+                        val pictureBmp = mediaBytes?.let { decodeNotificationPicture(it) }
+                        if (pictureBmp != null) {
+                            builder.setStyle(
+                                Notification.BigPictureStyle()
+                                    .bigPicture(pictureBmp)
+                                    .setBigContentTitle(contentTitle)
+                                    .setSummaryText(collapsedBody)
+                            )
+                        } else {
+                            builder.setStyle(
+                                Notification.BigTextStyle()
+                                    .setBigContentTitle(contentTitle)
+                                    .bigText(displayBody)
+                            )
+                        }
                     }
                 }
+                // Add media only to this still-active card, without a second sound or a resurrection.
+                coroutineContext.ensureActive()
+                if (!a.removed && !a.signingOut && posted.values.lastOrNull { it.tag == notifyTag } === record &&
+                    h.config.number(a.key + ".privacy", 0) == level &&
+                    nm.activeNotifications.any { it.tag == notifyTag && it.id == 2 &&
+                        it.notification.extras.getString("message_id") == item })
+                    nm.notify(notifyTag, 2, builder.setOnlyAlertOnce(true).build())
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                !isRetryable(e)
+            } finally {
+                if (waiting[delivery]?.job === coroutineContext[Job]) waiting.remove(delivery)
             }
-        synchronized(waiting) { waiting[waitTag] = Pending(a.key, id, sent, job) }
+        }
+        waiting[delivery] = Pending(a.key, id, waitTag, deadline, sent, job)
         job.start()
+        return waitFor(job)
+    }
+
+    private suspend fun waitFor(job: Deferred<Boolean>): Boolean = try {
+        job.await()
+    } catch (e: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        true
+    }
+
+    private fun saveIncoming(
+        a: Account, chat: String, id: String, name: String, remaining: Long = RING_WINDOW,
+    ): Incoming {
+        val key = a.key + id
+        val inc = Incoming(a, chat, id, name.ifBlank { appName })
+        rings[key] = inc
+        h.incoming = inc
+        rememberDelivery(a, "call/$id")
+        h.scope.launch {
+            delay(remaining)
+            if (isRinging(inc)) cancelCall(a, id, false)
+        }
+        return inc
+    }
+
+    fun isRinging(inc: Incoming) =
+        !inc.account.removed && !inc.account.signingOut && rings[inc.account.key + inc.call] === inc
+
+    fun callerTitle(inc: Incoming) =
+        if (h.config.number(inc.account.key + ".privacy", 0) == 2) appName else inc.name
+
+    private suspend fun verifiedCaller(a: Account, chat: String, id: String, recentOnly: Boolean): String? {
+        val state = Obj(a.request("chats/$chat/call"))
+        val name = incomingCaller(state, id, a.uid, recovering = recentOnly)
+        if (name == null) {
+            // A concurrent recovery must not dismiss a valid, explicit repeat invitation.
+            if (!recentOnly || incomingCaller(state, id, a.uid) == null)
+                cancelCall(a, id, state.str("call_id") != id)
+            return null
+        }
+        if (recentOnly) {
+            val started = notificationTime(state.str("started_at")) ?: return null
+            if (started.isBefore(Instant.now().minusMillis(RING_WINDOW)) || seen(a, "call/$id")) return null
+        }
+        if (Obj(a.request("chats/$chat")).muted()) return null
+        if (a.removed || a.signingOut || a.key + id in cancelled || id == h.calls.call) return null
+        return name
+    }
+
+    suspend fun selectIncoming(a: Account, chat: String, id: String, offeredAt: Long): Incoming? {
+        if (id.isBlank() || chat.isBlank() || a.key + id in cancelled) return null
+        val current = rings[a.key + id]
+        if (current != null && isRinging(current) && current.chat == chat) {
+            h.incoming = current
+            return current
+        }
+        // A notification can survive the process that originally created it.
+        return try {
+            val caller = verifiedCaller(a, chat, id, false) ?: return null
+            val remaining = ringRemaining(offeredAt, android.os.SystemClock.elapsedRealtime())
+            if (remaining <= 0) return null
+            saveIncoming(a, chat, id, caller, remaining)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            h.error = "[SEIKA-MOB-1202] " + t("Could not join the call")
+            null
+        }
     }
 
     fun ring(a: Account, chat: String, id: String, name: String) {
-        if (
-            a.removed || a.signingOut ||
-                id.isBlank() ||
-                a.key + id in cancelled ||
-                id == h.calls.call ||
-                !rings.add(a.key + id)
-        )
-            return
-        val r = Incoming(a, chat, id, name.ifBlank { appName })
-        h.incoming = r
+        if (a.removed || a.signingOut || id.isBlank() || a.key + id in cancelled ||
+            id == h.calls.call || rings[a.key + id]?.let(::isRinging) == true) return
+        val r = saveIncoming(a, chat, id, name)
+        channels()
         val reject =
             PendingIntent.getBroadcast(
                 app,
                 id.hashCode(),
-                Intent(app, Actions::class.java).setAction("reject").putExtra("call", id),
+                Intent(app, Actions::class.java).setAction("reject").setIdentifier(a.key + id)
+                    .putExtra("account", a.key).putExtra("call", id),
                 FLAGS,
             )
         val show = intent(a, chat, "ring", id)
@@ -504,111 +705,157 @@ class Alerts(val h: Hub) {
             Notification.Builder(app, "calls")
                 .setSmallIcon(R.drawable.status)
                 .setOngoing(true)
-                .setTimeoutAfter(45000)
+                .setTimeoutAfter(RING_WINDOW)
                 .setContentIntent(show)
                 .setCategory(Notification.CATEGORY_CALL)
                 .setStyle(
                     Notification.CallStyle.forIncomingCall(
-                        Person.Builder()
-                            .setName(
-                                if (h.config.number(a.key + ".privacy", 0) == 2) appName else r.name
-                            )
-                            .build(),
+                        Person.Builder().setName(callerTitle(r)).build(),
                         reject,
                         intent(a, chat, "answer", id),
                     )
                 )
         if (nm.canUseFullScreenIntent()) notification.setFullScreenIntent(show, true)
         nm.notify(a.key + id, 3, notification.build())
-        h.scope.launch {
-            delay(45000)
-            if (h.incoming === r) cancelCall(a, id, false)
-        }
-        h.scope.launch {
-            delay(3500)
-            rings.remove(a.key + id)
-        }
     }
 
     fun cancelCall(a: Account, id: String, permanent: Boolean = true) {
+        val key = a.key + id
         if (permanent) {
-            cancelled.add(a.key + id)
+            cancelled.add(key)
             if (cancelled.size > 128) cancelled.remove(cancelled.first())
         }
-        if (h.incoming?.account === a && h.incoming?.call == id) h.incoming = null
-        nm.cancel(a.key + id, 3)
+        val removed = rings.remove(key)
+        if (removed != null && h.incoming === removed)
+            h.incoming = rings.values.lastOrNull(::isRinging)
+        nm.cancel(key, 3)
     }
 
-    fun wake(data: Obj) =
-        h.scope.launch {
-            while (!h.ready) delay(100)
-            val a = h.accounts.find { it.key == data.str("installation") } ?: return@launch
-            val chat = data.str("chat_id")
-            val id = data.str("call_id")
-            runCatching {
-                UUID.fromString(chat)
-                if (data.str("event") == "message.created") {
-                    message(
-                        a,
-                        chat,
-                        data.str("message_id"),
-                        priority = data.str("priority"),
-                        bypassMute = data.str("bypass_mute") == "true",
-                        pushTitle = data.str("title"),
-                        pushBody = data.str("body"),
-                        imageUrl = data.str("image_url"),
-                        collapse = data.str("collapse"),
-                        createdAt = data.str("created_at"),
-                    )
-                    return@launch
-                }
-                UUID.fromString(id)
-                val state = Obj(a.request("chats/$chat/call"))
-                if (
-                    state.str("call_id") != id ||
-                        state.items("participants").any { it.str("user_id") == a.uid }
-                )
-                    cancelCall(a, id, state.str("call_id") != id)
-                else if (data.str("event") == "call.ringing") {
-                    if (Obj(a.request("chats/$chat")).muted()) return@launch
-                    val name =
-                        state
-                            .items("participants")
-                            .find { it.str("user_id") == state.str("started_by") }
-                            ?.str("display_name")
-                    ring(a, chat, id, name.orEmpty())
+    fun wake(data: Obj) {
+        AlertEvent.fromPush(data)?.enqueue(app, urgent = true)
+    }
+
+    private fun choice(a: Account) = modes.getOrPut(a.key) {
+        DeliveryChoice(h.config[a.key + ".deliveryTarget"].ifEmpty { h.config.mode(a) })
+    }
+
+    internal fun ticket(a: Account) = choice(a).version
+    internal fun wanted(a: Account) = choice(a).mode
+    internal fun expects(a: Account, mode: String, version: Long) =
+        !a.removed && !a.signingOut && choice(a).accepts(mode, version)
+
+    private suspend fun registerNow(a: Account, mode: String, endpoint: String, version: Long) {
+        registrations.getOrPut(a.key) { Mutex() }.withLock {
+            if (!expects(a, mode, version)) return
+            if (mode == "unifiedpush" && choice(a).pendingEndpoint(version) != endpoint) return
+            a.request(
+                "push/device",
+                "PUT",
+                json(
+                    "installation_id" to a.key,
+                    "endpoint" to endpoint,
+                    "transport" to mode,
+                    "device_label" to android.os.Build.MODEL,
+                ),
+            )
+            if (!expects(a, mode, version)) return
+            choice(a).confirmed(version)
+            h.config[a.key + ".mode"] = mode
+            h.config[a.key + ".deliveryTarget"] = ""
+            if (mode != "unifiedpush") UnifiedPush.unregister(app, a.key)
+            h.background()
+        }
+    }
+
+    fun register(a: Account, mode: String, endpoint: String, version: Long = ticket(a)) = h.scope.launch {
+        try {
+            registerNow(a, mode, endpoint, version)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!expects(a, mode, version)) return@launch
+            if (isRetryable(e)) {
+                when (mode) {
+                    "websocket" -> AlertEvent(a.key, "", "", "transport").enqueue(app)
+                    "unifiedpush" -> AlertEvent(a.key, "", version.toString(), "unifiedpush").enqueue(app)
                 }
             }
+            h.error = "[SEIKA-MOB-1103] " + t("Push registration failed")
         }
+    }
 
-    fun register(a: Account, mode: String, endpoint: String) = h.task {
-        a.request(
-            "push/device",
-            "PUT",
-            json(
-                "installation_id" to a.key,
-                "endpoint" to endpoint,
-                "transport" to mode,
-                "device_label" to android.os.Build.MODEL,
-            ),
-        )
-        h.config[a.key + ".mode"] = mode
-        if (mode != "unifiedpush") UnifiedPush.unregister(app, a.key)
+    fun restoreDelivery(a: Account) {
+        if (prefs.contains(a.key)) reconnect(a)
+        if (h.config[a.key + ".deliveryTarget"].isNotBlank()) enable(a, wanted(a))
+        else if (wanted(a) == "firebase") FirebaseMode.enable(h, a)
+    }
+
+    private fun awaitRegistration(a: Account, mode: String) {
+        // Keep receiving directly until the new delivery channel is confirmed by the server.
+        h.config[a.key + ".deliveryTarget"] = mode
+        h.config[a.key + ".mode"] = "websocket"
         h.background()
     }
 
+    internal fun newEndpoint(a: Account, endpoint: String) {
+        if (a.removed || a.signingOut) return
+        val issued = choice(a).offerEndpoint(endpoint) ?: return
+        // The distributor can rotate an endpoint independently of the settings screen.
+        if (h.config[a.key + ".deliveryTarget"] != "unifiedpush") awaitRegistration(a, "unifiedpush")
+        register(a, "unifiedpush", endpoint, issued)
+    }
+
     fun enable(a: Account, mode: String) {
-        if (mode == "websocket") register(a, mode, a.key)
-        else if (mode == "firebase") FirebaseMode.enable(h, a)
-        else {
-            val distributor = UnifiedPush.getDistributors(app).firstOrNull()
-            if (distributor == null) {
-                h.error = "[SEIKA-MOB-1102] " + t("Install a UnifiedPush distributor")
-                return
-            }
-            UnifiedPush.saveDistributor(app, distributor)
-            UnifiedPush.register(app, a.key)
+        if (a.removed || a.signingOut) return
+        val distributor = if (mode == "unifiedpush") UnifiedPush.getDistributors(app).firstOrNull() else null
+        if (mode == "unifiedpush" && distributor == null) {
+            h.error = "[SEIKA-MOB-1102] " + t("Install a UnifiedPush distributor")
+            return
         }
+        choice(a).moveTo(mode)
+        awaitRegistration(a, mode)
+        when (mode) {
+            "websocket" -> register(a, mode, a.key)
+            "firebase" -> FirebaseMode.enable(h, a)
+            "unifiedpush" -> {
+                UnifiedPush.saveDistributor(app, checkNotNull(distributor))
+                UnifiedPush.register(app, a.key)
+            }
+        }
+    }
+}
+
+internal fun ringRemaining(offeredAt: Long, now: Long) =
+    if (offeredAt < 0 || offeredAt > now) 0L else (RING_WINDOW - (now - offeredAt)).coerceAtLeast(0)
+
+internal class DeliveryChoice(initial: String) {
+    var mode: String = initial
+        private set
+    var version: Long = 0
+        private set
+    // WorkManager stores only the version. After process death restoreDelivery asks
+    // the distributor for the current endpoint again.
+    private var endpoint: String? = null
+
+    fun moveTo(next: String) {
+        mode = next
+        version++
+        endpoint = null
+    }
+
+    fun accepts(target: String, issued: Long) = mode == target && version == issued
+
+    fun offerEndpoint(value: String): Long? {
+        if (mode != "unifiedpush" || value.isBlank()) return null
+        version++
+        endpoint = value
+        return version
+    }
+
+    fun pendingEndpoint(issued: Long) = endpoint?.takeIf { accepts("unifiedpush", issued) }
+
+    fun confirmed(issued: Long) {
+        if (version == issued) endpoint = null
     }
 }
 
@@ -670,10 +917,21 @@ class Actions : BroadcastReceiver() {
         val h = c.hub
         if (i.action == "end")
             i.getStringExtra("call")?.let { id -> h.task { h.calls.end(expectedCall = id) } }
-        if (i.action == "reject")
-            h.incoming
-                ?.takeIf { it.call == i.getStringExtra("call") }
-                ?.let { h.alerts.cancelCall(it.account, it.call, false) }
+        if (i.action == "reject") {
+            val id = i.getStringExtra("call") ?: return
+            val key = i.getStringExtra("account") ?: return
+            val pending = goAsync()
+            h.scope.launch {
+                try {
+                    withTimeoutOrNull(8000) {
+                        while (!h.ready) delay(100)
+                        h.accounts.find { it.key == key }?.let { h.alerts.cancelCall(it, id, false) }
+                    }
+                } finally {
+                    pending.finish()
+                }
+            }
+        }
     }
 }
 
@@ -681,9 +939,7 @@ class Distributor : PushService() {
     override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
         hub.task {
             while (!hub.ready) delay(100)
-            hub.accounts
-                .find { it.key == instance }
-                ?.let { hub.alerts.register(it, "unifiedpush", endpoint.url) }
+            hub.accounts.find { it.key == instance }?.let { hub.alerts.newEndpoint(it, endpoint.url) }
         }
     }
 
@@ -695,13 +951,21 @@ class Distributor : PushService() {
     }
 
     override fun onRegistrationFailed(reason: FailedReason, instance: String) {
-        hub.error = "[SEIKA-MOB-1103] " + t("Push registration failed")
+        disconnected(instance, true)
     }
 
     override fun onUnregistered(instance: String) {
-        hub.accounts
-            .find { it.key == instance && hub.config.mode(it) == "unifiedpush" }
-            ?.let { hub.alerts.register(it, "websocket", it.key) }
+        disconnected(instance, false)
+    }
+
+    private fun disconnected(instance: String, failed: Boolean) {
+        hub.task {
+            while (!hub.ready) delay(100)
+            val a = hub.accounts.find { it.key == instance } ?: return@task
+            if (hub.alerts.wanted(a) != "unifiedpush") return@task
+            hub.alerts.enable(a, "websocket")
+            if (failed) hub.error = "[SEIKA-MOB-1103] " + t("Push registration failed")
+        }
     }
 }
 
@@ -733,7 +997,7 @@ internal fun isImageAttachment(att: Obj): Boolean {
 }
 
 private fun notificationBytes(file: File): ByteArray? {
-    val limit = 4 * 1024 * 1024
+    val limit = NOTIFICATION_BYTES.toInt()
     if (file.length() !in 1L..limit.toLong()) return null
     return file.inputStream().use { it.readNBytes(limit + 1).takeIf { bytes -> bytes.size <= limit } }
 }
@@ -884,7 +1148,9 @@ private fun saveNotificationMedia(
             val safeKey = key.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "media" }
             val file = File(dir, "$safeKey.$ext")
             file.writeBytes(bytes)
+            val active = activeNotificationMedia(app)
             dir.listFiles()
+                ?.filterNot { it.nameWithoutExtension in active || it == file }
                 ?.sortedByDescending { it.lastModified() }
                 ?.drop(20)
                 ?.forEach { it.delete() }

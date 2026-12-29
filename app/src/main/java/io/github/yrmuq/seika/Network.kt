@@ -52,8 +52,7 @@ internal object LocalRouteFailures : EventListener() {
         ioe: IOException,
     ) {
         val ip = inetSocketAddress.address ?: return
-        val uniqueLocal = ip.address.size == 16 && (ip.address[0].toInt() and 0xfe) == 0xfc
-        if (proxy.type() == Proxy.Type.DIRECT && (ip.isSiteLocalAddress || ip.isLinkLocalAddress || uniqueLocal))
+        if (proxy.type() == Proxy.Type.DIRECT && localAddress(ip))
             failures[ioe] = true
     }
 
@@ -66,6 +65,7 @@ internal fun ioError(error: IOException, localAccessMissing: Boolean): String {
     val message = when (error) {
         is FileNotFoundException, is FileSystemException, is LocalFileFailure ->
             return "[SEIKA-MOB-1005] " + t("File operation failed")
+        is LocalAccessRequired -> return "[SEIKA-MOB-1002] " + t("Check local network access in Settings")
         is UnknownHostException -> return "[SEIKA-MOB-1006] " + t("Server address not found")
         is SSLException -> return "[SEIKA-MOB-1007] " + t("Secure connection failed")
         is SocketTimeoutException -> "[SEIKA-MOB-1008] " + t("Connection timed out")

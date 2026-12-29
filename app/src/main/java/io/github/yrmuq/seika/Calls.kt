@@ -39,6 +39,8 @@ internal data class CallShares(
     val visible = available.filterNot { it in hidden }
     val current = selected?.takeIf { it in visible } ?: visible.firstOrNull()
 
+    fun receiving(id: ShareId?) = id != null && id == current
+
     fun update(shares: List<ShareId>) =
         if (shares == available) this else CallShares(shares, hidden.intersect(shares.toSet()), current)
 
@@ -52,6 +54,22 @@ internal data class CallShares(
     fun resume() = copy(hidden = emptySet(), selected = current)
 }
 
+internal suspend fun confirmCaptureStop(
+    disable: suspend () -> Boolean,
+    inactive: () -> Boolean,
+    release: () -> Unit,
+): Boolean {
+    try {
+        if (withTimeoutOrNull(3000) { disable() } == true && inactive()) return true
+    } catch (e: Exception) {
+        currentCoroutineContext().ensureActive()
+    }
+    return runCatching {
+        release()
+        inactive()
+    }.getOrDefault(false)
+}
+
 @SuppressLint("MissingPermission")
 class Calls(val hub: Hub) {
     private val app = hub.app
@@ -60,6 +78,15 @@ class Calls(val hub: Hub) {
     private var joining: Job? = null
     var owner by mutableStateOf<Account?>(null)
     var chat by mutableStateOf("")
+    private var retainedChat by mutableStateOf<Obj?>(null)
+    val chatInfo: Obj?
+        get() = if (owner === hub.active) hub.chats.firstOrNull { it.id == chat } ?: retainedChat
+                else retainedChat
+
+    fun retainChat() {
+        if (owner != null && owner === hub.active) retainedChat = chatInfo
+    }
+
     var call by mutableStateOf("")
     var room by mutableStateOf<Room?>(null)
     var participants by mutableStateOf(listOf<Participant>())
@@ -70,6 +97,10 @@ class Calls(val hub: Hub) {
     val muted get() = micState.muted
     var camera by mutableStateOf(false)
     var sharing by mutableStateOf(false)
+    var stoppingCamera by mutableStateOf(false)
+        private set
+    var stoppingShare by mutableStateOf(false)
+        private set
     var minimized by mutableStateOf(false)
     var pip by mutableStateOf(false)
     var foreground = false
@@ -106,7 +137,7 @@ class Calls(val hub: Hub) {
     }
 
     private fun streamVisible(id: ShareId?) =
-        id != null && receiveVideo(foreground, pip, blocked) && id in shares.visible
+        receiveVideo(foreground, pip, blocked) && shares.receiving(id)
 
     private fun receiveStream(event: RoomEvent.DataReceived) {
         val sender = event.participant ?: return
@@ -128,11 +159,9 @@ class Calls(val hub: Hub) {
                 if (
                     sharing &&
                         event.data.contentEquals("seika:stop_screen".toByteArray()) &&
-                        hub.chats.any {
-                            it.id == chat &&
-                                it.str("kind") == "direct" &&
-                                it.items("members").any { m -> m.str("user_id") == id }
-                        }
+                        chatInfo?.let {
+                            it.str("kind") == "direct" && it.items("members").any { m -> m.str("user_id") == id }
+                        } == true
                 )
                     share(null)
         }
@@ -147,9 +176,11 @@ class Calls(val hub: Hub) {
     @OptIn(io.livekit.android.annotations.Beta::class)
     fun begin(a: Account, id: String, incoming: Incoming? = null) = hub.task {
         guard.withLock {
+            if (a.removed || a.signingOut) return@withLock
             if (owner != null) {
                 if (incoming == null || (owner === a && call == incoming.call)) return@withLock
                 finishSession()
+                if (a.removed || a.signingOut) return@withLock
             }
             hub.listening.stop()
             hub.recorder.stop(true)
@@ -160,8 +191,13 @@ class Calls(val hub: Hub) {
             owner = a
             if (incoming == null) hub.cue(Cue.Dial)
             chat = id
+            retainChat()
             val connectedId = uuid()
             connection = connectedId
+            if (retainedChat == null) hub.scope.launch {
+                val info = runCatching { Obj(a.request("chats/$id")) }.getOrNull()
+                if (connection == connectedId && info?.id == id && retainedChat == null) retainedChat = info
+            }
             joining = currentCoroutineContext().job
             minimized = false
             try {
@@ -231,7 +267,7 @@ class Calls(val hub: Hub) {
                     }
                 callTimeout(40000) { r.connect(url, details.getString("livekit_token")) }
                 checkNotNull(r.e2eeManager).dataChannelEncryptionEnabled = true
-                val name = incoming?.name ?: hub.chat?.title(a.uid) ?: "Seika"
+                val name = incoming?.name ?: chatInfo?.title(a.uid) ?: "Seika"
                 phone = hub.task {
                     val attr =
                         CallAttributesCompat(
@@ -347,7 +383,7 @@ class Calls(val hub: Hub) {
                     }
                 if (pub.isDesired != wanted) pub.setSubscribed(wanted)
                 (pub.track as? RemoteAudioTrack)?.setVolume(
-                    playbackLevel(
+                    if (!wanted) 0.0 else playbackLevel(
                         pub.source == Track.Source.SCREEN_SHARE_AUDIO,
                         output,
                         volumes[uid] ?: 1f,
@@ -361,7 +397,7 @@ class Calls(val hub: Hub) {
     fun screenLocked(value: Boolean) {
         blocked = value
         if (value) {
-            if (camera) {
+            if (camera && !stoppingCamera) {
                 restoreCamera = true
                 cam(false)
             }
@@ -401,9 +437,8 @@ class Calls(val hub: Hub) {
 
     private val cameraLock = Mutex()
 
-    private suspend fun setCamera(p: LocalParticipant, enabled: Boolean): Boolean {
-        if (!enabled || p.getTrackPublication(Track.Source.CAMERA) != null)
-            return p.setCameraEnabled(enabled)
+    private suspend fun startCamera(p: LocalParticipant): Boolean {
+        if (p.getTrackPublication(Track.Source.CAMERA) != null) return p.setCameraEnabled(true)
         val track = p.createVideoTrack(videoProcessor = CameraFilter(hub.config))
         var ok = false
         try {
@@ -419,22 +454,72 @@ class Calls(val hub: Hub) {
         }
     }
 
+    private suspend fun stopCapture(r: Room, source: Track.Source) {
+        val screen = source == Track.Source.SCREEN_SHARE
+        val p = r.localParticipant
+        val previous = p.getTrackPublication(source)?.track as? LocalVideoTrack
+        val expected = connection
+        if (screen) {
+            stoppingShare = true
+            screenAudio?.cancel()
+        } else stoppingCamera = true
+        try {
+            val ok = confirmCaptureStop(
+                disable = { if (screen) p.setScreenShareEnabled(false) else p.setCameraEnabled(false) },
+                inactive = {
+                    val publication = p.getTrackPublication(source)
+                    publication?.track == null || (!screen && publication.muted)
+                },
+                release = {
+                    if (room === r && previous != null) {
+                        try {
+                            previous.stopCapture()
+                            p.unpublishTrack(previous, false)
+                        } finally {
+                            previous.dispose()
+                        }
+                    }
+                },
+            )
+            if (room !== r) return
+            if (!ok) {
+                end(expectedConnection = expected)
+                hub.error = if (screen)
+                    "[SEIKA-MOB-1204] " + t("Could not stop sharing. Call ended")
+                else "[SEIKA-MOB-1203] " + t("Could not stop the camera. Call ended")
+                return
+            }
+            if (screen) {
+                screenAudio = null
+                sharing = false
+            } else camera = false
+            hub.cue(if (screen) Cue.StopShare else Cue.StopCamera)
+            update()
+        } finally {
+            if (room === r) {
+                if (screen) stoppingShare = false else stoppingCamera = false
+                hub.alerts.service()
+            }
+        }
+    }
+
     fun cam(enabled: Boolean): Job = hub.task {
+        val r = room ?: return@task
         cameraLock.withLock {
-            val p = room?.localParticipant ?: return@task
-            if (camera == enabled) return@task
-            if (enabled && blocked) return@task
-            camera = enabled
+            if (room !== r || camera == enabled) return@task
+            if (!enabled) return@task stopCapture(r, Track.Source.CAMERA)
+            if (blocked) return@task
+            camera = true
             hub.alerts.service()
             try {
-                val ok = setCamera(p, enabled)
-                if (room?.localParticipant !== p) return@task
-                camera = ok && enabled
-                if (ok) hub.cue(if (enabled) Cue.Camera else Cue.StopCamera)
+                val ok = startCamera(r.localParticipant)
+                if (room !== r) return@task
+                camera = ok
+                if (ok) hub.cue(Cue.Camera)
                 if (camera && blocked) cam(false)
                 update()
             } catch (e: Exception) {
-                if (room?.localParticipant === p) camera = false
+                if (room === r) camera = false
                 throw e
             } finally {
                 hub.alerts.service()
@@ -451,15 +536,16 @@ class Calls(val hub: Hub) {
     private val projection = Mutex()
 
     fun share(data: Intent?): Job = hub.task {
+        val r = room ?: return@task
         projection.withLock {
-            val r = room ?: return@withLock
+            if (room !== r) return@withLock
             val p = r.localParticipant
             if (data != null && !blocked) {
                 if (sharing) return@withLock
                 val params =
                     ScreenCaptureParams(
                         data,
-                        onStop = { hub.scope.launch { if (room === r && sharing) share(null) } },
+                        onStop = { hub.scope.launch { if (room === r && sharing && !stoppingShare) share(null) } },
                     )
                 val enabled = p.setScreenShareEnabled(true, params)
                 if (room !== r) return@withLock
@@ -484,11 +570,7 @@ class Calls(val hub: Hub) {
                 }
                 if (blocked) share(null)
             } else if (sharing) {
-                sharing = false
-                screenAudio?.cancelAndJoin()
-                screenAudio = null
-                p.setScreenShareEnabled(false)
-                hub.cue(Cue.StopShare)
+                return@task stopCapture(r, Track.Source.SCREEN_SHARE)
             }
             update()
         }
@@ -499,6 +581,11 @@ class Calls(val hub: Hub) {
         subscribe()
     }
 
+    internal fun nextShare() {
+        shares = shares.next()
+        subscribe()
+    }
+
     fun resumeShares() {
         shares = shares.resume()
         subscribe()
@@ -506,11 +593,16 @@ class Calls(val hub: Hub) {
 
     internal fun stopRemote(id: ShareId) {
         val account = owner ?: return
+        if (chatInfo?.str("kind") != "direct") return
         val expected = connection
         val path = "chats/$chat/call/stop-screen/${id.sender}?call=$call"
         hub.task {
             if (connection == expected && shares.current == id) account.post(path)
         }
+    }
+
+    suspend fun endForAccount(account: Account) {
+        if (owner?.key == account.key) end()
     }
 
     suspend fun end(expectedCall: String? = null, expectedConnection: String = connection) {
@@ -549,6 +641,7 @@ class Calls(val hub: Hub) {
         connection = ""
         call = ""
         chat = ""
+        retainedChat = null
         owner = null
         participants = emptyList()
         if (joined) hub.cue(Cue.End)
@@ -562,6 +655,8 @@ class Calls(val hub: Hub) {
         micReady = false
         micState = MicState()
         sharing = false
+        stoppingCamera = false
+        stoppingShare = false
         restoreCamera = false
         hub.background()
         // The server might have accepted a join before its response was lost.

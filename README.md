@@ -43,7 +43,7 @@ Swipe the chat list | Switch between the available categories.
 Scroll toward older messages | History loads automatically near the top. Tap **Earlier messages** to retry if needed.
 Tap a section heading | Collapse or expand the section.
 Tap or drag across a waveform | Seek in a voice note.
-Tap the magnifying glass in a chat | Search in the header. Use Back to keep the conversation open.
+Tap the magnifying glass in a chat | Search in the header. **Search earlier** includes another page. Back closes search.
 Tap the name at the top of a chat | Open the profile and notification controls.
 Hold a message | Open the context menu.
 Tap the speaker in a call | Adjust voice volume. Tap a participant to adjust their individual level.
@@ -54,15 +54,17 @@ Tap the red handset | End the call, including during screen sharing.
 Tap the green handset in the active chat or the call strip | Return to a minimized call.
 Tap the About logo five times | Show or hide Dev settings.
 
-If a connection drops while editing and the message has since changed, review the latest text. Use **Retry sending** on that edit to apply it or cancel the pending edit to keep the current version.
+Wait for file copying to finish before leaving the conversation. To recover a rejected message, send or clear the current draft and tap **Return to draft**. Review the latest text before sending an edit again. If the chat was cleared or the editing period ended, you can send the text as a new message.
+
+The storage limit covers all accounts. Clearing the current account’s cache also clears shared link previews. Draft attachments and pictures in active notifications are protected.
 
 Choose a 4, 6 or 8 digit PIN under **Settings → Security**. Enabling fingerprint unlock requires a PIN for fallback. Incoming calls remain accessible while chats are locked.
 
-If your server domain resolves to a private address at home, choose **Allow local network access** at sign-in or under **Settings → General** on Android 17 and later. Keep using the same HTTPS domain. After a denial, open **Manage app permissions** to grant access. Seika reconnects when the network changes.
+If your server domain resolves to a private address at home, choose **Allow local network access** at sign-in or under **Settings → General** on Android 17 and later. Saved accounts also offer this choice when Seika detects a private address. Keep using the same HTTPS domain. After a denial, open **Manage app permissions** to grant access. Seika reconnects when the network changes.
 
 Disable **Settings → General → External images** to require a tap before fetching link previews and remote images. Chat attachments still load from your server.
 
-Allow microphone access before recording. Android requests consent for each new projection. Locking the phone ends local screen sharing. Update both clients for separate audio when sharing from Android. Older viewers receive video and voice only.
+Allow microphone access before recording. Android requests consent for each new projection. Locking the phone ends local screen sharing. If Seika cannot confirm that the camera or screen sharing has stopped, it ends the call and displays a warning. Update both clients for separate audio when sharing from Android. Older viewers receive video and voice only.
 
 </details>
 
