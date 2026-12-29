@@ -1036,7 +1036,7 @@ private fun ProfilePage(
                     DropdownMenuItem(text = { Text(t(label)) }, onClick = { mute(seconds) })
             }
         }
-        if (!bot && h.calls.owner == null) ActionRow("Call", LineIcons.Phone, sheet = true) {
+        if (!bot && !chat.optBoolean("peer_deleted") && h.calls.owner == null) ActionRow("Call", LineIcons.Phone, sheet = true) {
             mic { close(); h.calls.openChatCall(a, chat) }
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

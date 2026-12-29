@@ -8,6 +8,33 @@ import org.junit.Test
 
 class ParityTest {
     @Test
+    fun partialReadsKeepLaterAlertsEvenWithinTheSameMillisecond() {
+        val reads = NotificationReads()
+        val first = Instant.parse("2026-03-08T10:00:00.001001Z")
+        val messages = listOf(first, first.plusNanos(1000), first.plusNanos(2000))
+        fun remaining() = messages.filterNot { reads.covers("phone", "chat", it) }
+        assertTrue(reads.advance("phone", "chat", first.toString()))
+        assertEquals(messages.drop(1), remaining())
+        assertFalse(reads.covers("other", "chat", first))
+        assertFalse(reads.covers("phone", "other", first))
+        assertFalse(reads.covers("phone", "chat", null))
+        assertFalse(reads.advance("phone", "chat", "invalid"))
+        assertFalse(reads.advance("phone", "chat", first.minusSeconds(1).toString()))
+        assertTrue(reads.advance("phone", "chat", messages.last().toString()))
+        assertTrue(remaining().isEmpty())
+        reads.clear("phone")
+        assertEquals(messages, remaining())
+    }
+
+    @Test
+    fun deletedAccountTitleRequiresTheServerFlag() {
+        val chat = json("name" to "Margo")
+        assertEquals("Margo", chat.title("user"))
+        chat.put("peer_deleted", true)
+        assertEquals("Deleted account", chat.title("user"))
+    }
+
+    @Test
     fun mobileIconsParseOnTheSharedArtboard() {
         // Initializing this object parses every path, including the menu and attachment icons.
         assertEquals(24f, LineIcons.SquarePen.viewportWidth)

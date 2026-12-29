@@ -310,7 +310,8 @@ fun Conversation(h: Hub, a: Account, id: String) {
         } else Spacer(Modifier.weight(1f))
         if (!search) {
             Tool(LineIcons.Search, "Search messages", scheme.onSurfaceVariant) { search = true }
-            if (chat != null && !chat.optBoolean("is_bot_dm") && (sameCall || h.calls.owner == null))
+            if (chat != null && !chat.optBoolean("is_bot_dm") && !chat.optBoolean("peer_deleted") &&
+                (sameCall || h.calls.owner == null))
                 IconButton({
                     if (sameCall) h.calls.minimized = false else mic { h.calls.openChatCall(a, chat) }
                 }, Modifier.size(48.dp)) {
@@ -492,7 +493,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
         var focused by remember(d) { mutableStateOf(false) }
         val fieldColor = scheme.surfaceContainer
         val border = if (focused) scheme.onSoftAccent else scheme.onSurfaceVariant.copy(alpha = .34f)
-        if (d.loaded)
+        if (d.loaded && (chat?.optBoolean("peer_deleted") != true || d.edit.isNotEmpty()))
             Column(
                 Modifier.widthIn(max = 1000.dp).fillMaxWidth()
                     .padding(horizontal = if (compact) 6.dp else 10.dp).padding(bottom = 10.dp)
@@ -1127,7 +1128,7 @@ internal fun Bubble(
                 }
                 Box(Modifier.offset { IntOffset(tapPos.x.roundToInt(), tapPos.y.roundToInt()) }) {
                     TouchMenu(menu, { menu = false }) {
-                        ActionRow("Reply", LineIcons.Reply, sheet = true) {
+                        if (chat?.optBoolean("peer_deleted") != true) ActionRow("Reply", LineIcons.Reply, sheet = true) {
                             menu = false
                             d.reply = m.id
                             d.save()

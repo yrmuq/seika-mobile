@@ -270,6 +270,7 @@ class Hub(val app: Application) {
             clearLocalChats(a, cleared)
             if (active !== a || chatRevision != generation) return
         }
+        alerts.syncReads(a, list)
         chats = list
         val bots = runCatching { a.list("bots") }.getOrDefault(ownBots)
         if (a !== active || generation != chatRevision) return
@@ -336,9 +337,8 @@ class Hub(val app: Application) {
         val socket = connected[a.key]
         task {
             try {
-                a.post("chats/$chat/read?through=$through")
-                if (generation == historyGeneration && chat == selected && a === active && messages.lastOrNull()?.id == through)
-                    alerts.dismiss(a, chat)
+                val receipt = a.post("chats/$chat/read?through=$through")
+                if (!a.removed && !a.signingOut) alerts.readThrough(a, chat, receipt.str("at"))
                 if (a === active) reload()
             } catch (e: Exception) {
                 if (generation == historyGeneration && a === active && chat == selected && lastRead == through) {
@@ -599,7 +599,7 @@ class Hub(val app: Application) {
                                         reload()
                                         sync()
                                         retryRead()
-                                    }
+                                    } else refreshUnread(a)
                                     requestFlush(a)
                                 }
                             }
@@ -692,20 +692,25 @@ class Hub(val app: Application) {
                     clearAlerts(a, ids)
                 if (action == "delete") task { clearLocalChats(a, ids) }
             }
-            "chat.read" -> if (p.str("user_id") == a.uid) alerts.dismiss(a, id)
+            "chat.read" -> if (p.str("user_id") == a.uid) alerts.readThrough(a, id, p.str("at"))
             "message.created" ->
                 if (p.str("sender_user_id") != a.uid && p.optJSONObject("call_history") == null) {
                     alerts.message(a, id, p.id, priority = p.str("priority"),
-                        collapse = p.str("collapse"), bypassMute = p.optBoolean("bypass_mute"))
+                        collapse = p.str("collapse"), bypassMute = p.optBoolean("bypass_mute"),
+                        createdAt = p.str("created_at"))
                 }
         }
         if (a === active) {
             reload()
             if (type == "sync.required" || (current && (type.startsWith("message.") || type.startsWith("call.")))) sync()
-        } else
-            task {
-                unread = unread + (a.key to a.list("chats").sumOf { it.unreadBadge() })
-            }
+        } else refreshUnread(a)
+    }
+
+    private fun refreshUnread(a: Account) = task {
+        val list = a.list("chats")
+        if (a.removed || a.signingOut || a === active) return@task
+        alerts.syncReads(a, list)
+        unread = unread + (a.key to list.sumOf { it.unreadBadge() })
     }
 }
 

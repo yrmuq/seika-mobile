@@ -57,7 +57,8 @@ fun Obj.items(name: String) = optJSONArray(name)?.objects().orEmpty()
 fun Obj.peer(user: String) = items("members").firstOrNull { it.str("user_id") != user }
 
 fun Obj.title(user: String) =
-    str("name").ifBlank {
+    if (optBoolean("peer_deleted")) t("Deleted account")
+    else str("name").ifBlank {
         peer(user)?.str("display_name") ?: items("bots").firstOrNull()?.str("name").orEmpty()
     }
 

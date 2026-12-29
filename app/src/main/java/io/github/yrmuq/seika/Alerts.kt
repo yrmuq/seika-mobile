@@ -21,12 +21,41 @@ import org.unifiedpush.android.connector.data.*
 private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 private const val ONGOING = 22
 
+private fun notificationTime(raw: String?): Instant? =
+    if (raw.isNullOrBlank()) null else runCatching { Instant.parse(raw) }.getOrNull()
+
+internal class NotificationReads {
+    private class Cursor(val raw: String, val at: Instant)
+    private val through = mutableMapOf<String, MutableMap<String, Cursor>>()
+
+    fun advance(account: String, chat: String, raw: String?): Boolean {
+        val previous = through[account]?.get(chat)
+        if (raw.isNullOrBlank() || raw == previous?.raw) return false
+        val at = notificationTime(raw) ?: return false
+        if (previous != null && previous.at >= at) return false
+        through.getOrPut(account) { mutableMapOf() }[chat] = Cursor(raw, at)
+        return true
+    }
+
+    fun covers(account: String, chat: String, createdAt: Instant?): Boolean {
+        val at = through[account]?.get(chat)?.at ?: return false
+        return createdAt != null && createdAt <= at
+    }
+
+    fun clear(account: String) {
+        through.remove(account)
+    }
+}
+
 @SuppressLint("MissingPermission")
 class Alerts(val h: Hub) {
     private val app = h.app
     private val nm = app.getSystemService(NotificationManager::class.java)
-    private val waiting = mutableMapOf<String, Pair<String, Job>>()
-    private val posted = linkedMapOf<String, String>()
+    private class Pending(val account: String, val chat: String, var createdAt: Instant?, val job: Job)
+    private class Posted(val chat: String, val tag: String, val createdAt: Instant)
+    private val reads = NotificationReads()
+    private val waiting = mutableMapOf<String, Pending>()
+    private val posted = linkedMapOf<String, Posted>()
     private val rings = mutableSetOf<String>()
     private val cancelled = linkedSetOf<String>()
 
@@ -128,12 +157,8 @@ class Alerts(val h: Hub) {
     }
 
     fun clearAccount(a: Account) {
-        val jobs = synchronized(waiting) {
-            waiting.filterValues { it.first.startsWith(a.key + ":") }.keys.mapNotNull {
-                waiting.remove(it)?.second
-            }
-        }
-        jobs.forEach { it.cancel() }
+        reads.clear(a.key)
+        cancelPending { it.account == a.key }
         posted.entries.removeAll { it.key.startsWith(a.key + ":") }
         h.incoming?.takeIf { it.account === a }?.let { cancelCall(a, it.call) }
         runCatching {
@@ -144,14 +169,54 @@ class Alerts(val h: Hub) {
             ?.forEach { it.delete() }
     }
 
-    fun dismiss(a: Account, id: String) {
-        val chatKey = a.key + ":" + id
-        val jobs =
-            synchronized(waiting) {
-                val matched = waiting.entries.filter { it.value.first == chatKey }.map { it.key }
-                matched.mapNotNull { waiting.remove(it)?.second }
-            }
+    private fun cancelPending(matches: (Pending) -> Boolean) {
+        val jobs = synchronized(waiting) {
+            waiting.filterValues(matches).keys.mapNotNull { waiting.remove(it)?.job }
+        }
         jobs.forEach { it.cancel() }
+    }
+
+    fun readThrough(a: Account, id: String, at: String) {
+        if (reads.advance(a.key, id, at)) dismissRead(a)
+    }
+
+    fun syncReads(a: Account, chats: List<Obj>) {
+        if (a.removed || a.signingOut) return
+        var changed = false
+        for (chat in chats) {
+            val own = chat.items("members").find { it.str("user_id") == a.uid }
+            if (reads.advance(a.key, chat.id, own?.str("last_read_at"))) changed = true
+        }
+        if (changed) dismissRead(a)
+    }
+
+    private fun dismissRead(a: Account) {
+        cancelPending { it.account == a.key && reads.covers(a.key, it.chat, it.createdAt) }
+        // Android may still report the previous alert while a group replacement is being posted.
+        val latest = posted.filterKeys { it.startsWith(a.key + ":") }.values.associateBy { it.tag }
+        runCatching {
+            for (entry in nm.activeNotifications) {
+                if (entry.id != 2) continue
+                val extras = entry.notification.extras
+                if (extras.getString("account") != a.key) continue
+                val chat = extras.getString("chat") ?: continue
+                if (entry.tag in latest) continue
+                // Older notifications only record whole milliseconds. Keep an ambiguous last one.
+                val sent = notificationTime(extras.getString("created_at"))
+                    ?: Instant.ofEpochMilli(entry.notification.`when`).plusNanos(999_999)
+                if (reads.covers(a.key, chat, sent)) nm.cancel(entry.tag, 2)
+            }
+        }
+        for (entry in latest.values) {
+            if (reads.covers(a.key, entry.chat, entry.createdAt)) nm.cancel(entry.tag, 2)
+        }
+        posted.entries.removeAll { (key, entry) ->
+            key.startsWith(a.key + ":") && reads.covers(a.key, entry.chat, entry.createdAt)
+        }
+    }
+
+    fun dismiss(a: Account, id: String) {
+        cancelPending { it.account == a.key && it.chat == id }
         nm.cancel(a.key + id, 2)
         runCatching {
             nm.activeNotifications
@@ -174,22 +239,29 @@ class Alerts(val h: Hub) {
         imageUrl: String = "",
         collapse: String = "",
         bypassMute: Boolean = false,
+        createdAt: String = "",
     ) {
         if (!h.ready || a.removed || a.signingOut || item.isEmpty() || priority == "silent") return
         val delivery = a.key + ":" + item
         if (delivery in posted) return
         val critical = priority == "critical"
-        val chatKey = a.key + ":" + id
+        val sent = notificationTime(createdAt)
+        if (reads.covers(a.key, id, sent)) return
         val isGroupHint = h.active === a && h.chats.find { it.id == id }?.str("kind") == "group"
         val waitTag =
             when {
+                sent == null -> a.key + ":msg:" + item
                 collapse.isNotBlank() -> a.key + ":" + id + ":" + collapse
                 isGroupHint -> a.key + id
                 else -> a.key + ":msg:" + item
             }
-        synchronized(waiting) { waiting.remove(waitTag)?.second }?.cancel()
+        synchronized(waiting) {
+            val previous = waiting[waitTag]?.createdAt
+            if (previous != null && sent != null && previous > sent) return
+            waiting.remove(waitTag)?.job
+        }?.cancel()
         val job =
-            h.scope.launch {
+            h.scope.launch(start = CoroutineStart.LAZY) {
                 try {
                     if (!critical) delay(1400)
                     runCatching {
@@ -200,14 +272,19 @@ class Alerts(val h: Hub) {
                             a.list("chats/$id/messages?id=$item&limit=1").find { it.id == item }
                                 ?: a.list("chats/$id/messages?limit=20").find { it.id == item }
                                 ?: return@launch
+                        val created = Instant.parse(m.str("created_at"))
+                        val current = coroutineContext[Job]
+                        synchronized(waiting) {
+                            waiting[waitTag]?.takeIf { it.job === current }?.createdAt = created
+                        }
                         val read =
                             chat
                                 .items("members")
                                 .find { it.str("user_id") == a.uid }
                                 ?.str("last_read_at")
                         if (
-                            !read.isNullOrEmpty() &&
-                                !Instant.parse(read).isBefore(Instant.parse(m.str("created_at")))
+                            reads.covers(a.key, id, created) ||
+                                (!read.isNullOrEmpty() && !Instant.parse(read).isBefore(created))
                         )
                             return@launch
                         channels()
@@ -233,9 +310,7 @@ class Alerts(val h: Hub) {
                                 level == 0 && headerLine.isNotEmpty() -> "$sender: $headerLine"
                                 else -> sender
                             }
-                        val sentAt =
-                            runCatching { Instant.parse(m.str("created_at")).toEpochMilli() }
-                                .getOrElse { System.currentTimeMillis() }
+                        val sentAt = created.toEpochMilli()
                         val builder =
                             Notification.Builder(app, if (critical) "critical" else if (priority == "high") "high" else "messages")
                                 .setSmallIcon(R.drawable.status)
@@ -250,6 +325,7 @@ class Alerts(val h: Hub) {
                                     android.os.Bundle().apply {
                                         putString("account", a.key)
                                         putString("chat", id)
+                                        putString("created_at", created.toString())
                                     }
                                 )
                         if (level < 2) withContext(Dispatchers.IO) {
@@ -386,21 +462,23 @@ class Alerts(val h: Hub) {
                                 else -> a.key + ":msg:" + item
                             }
                         coroutineContext.ensureActive()
-                        if (a.removed || a.signingOut || delivery in posted) return@launch
+                        if (a.removed || a.signingOut || delivery in posted ||
+                            reads.covers(a.key, id, created)) return@launch
+                        if ((isGroup || collapse.isNotBlank()) &&
+                            posted.values.any { it.tag == notifyTag && it.createdAt > created }) return@launch
                         nm.notify(notifyTag, 2, builder.build())
-                        posted[delivery] = notifyTag
+                        posted[delivery] = Posted(id, notifyTag, created)
                         if (posted.size > 512) posted.remove(posted.keys.first())
                     }
                 } finally {
                     val current = coroutineContext[Job]
                     synchronized(waiting) {
-                        if (waiting[waitTag]?.second === current) waiting.remove(waitTag)
+                        if (waiting[waitTag]?.job === current) waiting.remove(waitTag)
                     }
                 }
             }
-        synchronized(waiting) {
-            if (job.isActive) waiting[waitTag] = chatKey to job
-        }
+        synchronized(waiting) { waiting[waitTag] = Pending(a.key, id, sent, job) }
+        job.start()
     }
 
     fun ring(a: Account, chat: String, id: String, name: String) {
@@ -480,6 +558,7 @@ class Alerts(val h: Hub) {
                         pushBody = data.str("body"),
                         imageUrl = data.str("image_url"),
                         collapse = data.str("collapse"),
+                        createdAt = data.str("created_at"),
                     )
                     return@launch
                 }
