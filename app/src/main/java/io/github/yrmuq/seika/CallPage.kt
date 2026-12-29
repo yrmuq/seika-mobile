@@ -312,7 +312,7 @@ fun CallPage(h: Hub) {
                 }
             }
         val grid = rememberLazyGridState()
-        if (direct && share == null && list.size <= 2 && !absent) {
+        if (direct && (share == null || r == null) && list.size <= 2 && !absent) {
             DirectStage(
                 h, a, chat.peer(a.uid), r,
                 Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp),

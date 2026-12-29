@@ -88,10 +88,15 @@ class SampleActivity : FragmentActivity() {
                     }
                     if (screen == "reference-call" || screen == "reference-stream") {
                         // Only the isolated debug hub is populated. No room, permissions or network.
+                        h.active = a
                         h.calls.owner = a
                         h.calls.chat = "1"
-                        if (screen == "reference-stream")
+                        h.calls.retainChat()
+                        if (screen == "reference-stream") {
+                            // A stream must keep its own peer while the active list is unavailable.
+                            h.chats = emptyList()
                             h.calls.shares = CallShares(listOf(ShareId("1", "reference")))
+                        }
                         h.calls.started = java.time.Instant.now().minusSeconds(83)
                     }
                     prepared = true
