@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-echo no | avdmanager create avd --name seika --package 'system-images;android-35;google_apis;x86_64' --force
+export ANDROID_USER_HOME="$RUNNER_TEMP/seika-android"
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+echo no | avdmanager create avd --name seika --package 'system-images;android-35;google_apis;x86_64' --force --path "$ANDROID_AVD_HOME/seika.avd"
+emulator -list-avds | grep -Fx seika
 emulator -avd seika -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none > "$RUNNER_TEMP/emulator.log" 2>&1 &
 emu=$!
-trap 'kill "$emu" || true' EXIT
+trap 'kill "$emu" 2>/dev/null || true; wait "$emu" 2>/dev/null || true' EXIT
 ./gradlew :app:assembleFullDebug -Pabi=x86_64
+kill -0 "$emu" || { tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; }
 timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done' || { tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; }
 adb shell input keyevent 82
 adb install -r app/build/outputs/apk/full/debug/app-full-debug.apk
