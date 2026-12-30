@@ -18,7 +18,7 @@ jobs:
   release:
     if: github.ref == 'refs/heads/main'
     permissions: {contents: write, actions: write, pull-requests: read}
-    uses: yrmuq/.github/.github/workflows/release.yml@main
+    uses: yrmuq/.github/.github/workflows/android-release.yml@main
     with:
       bump: ${{ github.event_name == 'schedule' && 'patch' || inputs.bump }}
       fixes_only: ${{ inputs.fixes_only || false }}
