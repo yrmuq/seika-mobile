@@ -272,7 +272,7 @@ fun CallPage(h: Hub) {
         return
     }
     Column(
-        Modifier.fillMaxSize().background(scheme.surface),
+        Modifier.fillMaxSize().background(scheme.surface).safeDrawingPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         val compact = LocalConfiguration.current.screenHeightDp <= 480

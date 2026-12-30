@@ -16,6 +16,28 @@ timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | gr
 adb shell input keyevent 82
 adb install -r app/build/outputs/apk/full/debug/app-full-debug.apk
 app=io.github.yrmuq.seika.debug
+
+# Read the dominant color across each row so the clock, camera cutout and controls are ignored.
+check_status_bar() {
+    python3 - "$1" <<'STATUS'
+from collections import Counter
+import struct, subprocess, sys
+
+raw = subprocess.check_output(["adb", "exec-out", "screencap"])
+width, height, fmt = struct.unpack_from("<III", raw)
+assert fmt in (1, 2) and len(raw) >= width * height * 4, (width, height, fmt)
+pixels = memoryview(raw)[-width * height * 4:]
+def background(y):
+    line = pixels[y * width * 4:(y + 1) * width * 4]
+    return Counter(bytes(line[x:x+3]) for x in range(0, len(line), 4)).most_common(1)[0][0]
+
+# Both portrait sizes have a status bar above the header and a wide margin around its text.
+bar, header = background(width // 35), background(width * 14 // 100)
+print(f"{sys.argv[1]} status bar #{bar.hex()} header #{header.hex()}")
+assert bar == header, sys.argv[1]
+STATUS
+}
+
 for mode in yes no; do
     adb shell cmd uimode night "$mode"
     adb shell am start -S -W -n "$app/io.github.yrmuq.seika.Main"
@@ -24,6 +46,7 @@ for mode in yes no; do
     adb shell uiautomator dump /sdcard/home.xml
     adb exec-out cat /sdcard/home.xml | grep -E 'Sign in|Войти'
     adb exec-out screencap -p > "login-$mode.png"
+    check_status_bar "system-login-$mode"
 done
 
 for screen in chats messages header dev settings; do
@@ -167,7 +190,7 @@ assert int(re.findall(r"\d+", title.get("bounds"))[1]) < 90
 DIRECTORY
 }
 
-for theme in light dark rose-white rose-black; do
+for theme in light dark rose-white rose-black material-light material-dark; do
     screens=(list chat)
     if [[ $theme == dark ]]; then screens+=(call stream); fi
     if [[ $theme == dark || $theme == rose-white ]]; then screens+=(directory); fi
@@ -206,6 +229,7 @@ if sys.argv[2] == "chat":
     assert any(node.get("class") == "android.widget.EditText" and
                "Давай в восемь у метро?" in node.get("text", "") for node in nodes)
 VERIFY
+        if [[ $screen != profile ]]; then check_status_bar "$name"; fi
         if [[ $screen == directory ]]; then
             echo "Checking directory size, swipe, close and back"
             view="$RUNNER_TEMP/directory.xml"
@@ -319,6 +343,7 @@ VERIFY
                 grep -q 'Добавить аккаунт' "$RUNNER_TEMP/signin.xml"
                 grep -q 'Войти' "$RUNNER_TEMP/signin.xml"
                 adb exec-out screencap -p > login-reference-add-light.png
+                check_status_bar "add-account-light"
                 adb shell input keyevent BACK
                 sleep 1
                 adb shell uiautomator dump /sdcard/returned.xml

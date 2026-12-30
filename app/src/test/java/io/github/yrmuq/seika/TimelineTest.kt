@@ -26,6 +26,18 @@ class TimelineTest {
     }
 
     @Test
+    fun statusIconsContrastWithEveryTopSurface() {
+        for (systemDark in listOf(false, true)) {
+            for (choice in Appearance.entries) {
+                val scheme = choice.palette(systemDark)
+                val icons = scheme.surface.ink()
+                assertEquals("$choice list", scheme.surfaceContainerLow.ink(), icons)
+                assertEquals("$choice lock and minimized call", scheme.background.ink(), icons)
+            }
+        }
+    }
+
+    @Test
     fun fixedThemesKeepTheirOwnColorsInBothSystemModes() {
         for (dark in listOf(false, true)) {
             val white = Appearance.RoseWhite.palette(dark)

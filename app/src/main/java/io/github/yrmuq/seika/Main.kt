@@ -5,6 +5,7 @@ import android.app.*
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.Window
 import androidx.activity.*
 import androidx.activity.compose.*
 import androidx.activity.result.contract.ActivityResultContracts.*
@@ -24,10 +25,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.input.*
@@ -39,14 +41,24 @@ import java.time.*
 import kotlinx.coroutines.*
 
 @Composable
-internal fun FragmentActivity.SystemBars(background: Color) {
-    val light = background.luminance() > .5f
+internal fun Window.SystemBars(top: Color, bottom: Color = top) {
     SideEffect {
-        val bars = WindowCompat.getInsetsController(window, window.decorView)
-        bars.isAppearanceLightStatusBars = light
-        bars.isAppearanceLightNavigationBars = light
+        val bars = WindowCompat.getInsetsController(this, decorView)
+        bars.isAppearanceLightStatusBars = top.ink() == Color.Black
+        bars.isAppearanceLightNavigationBars = bottom.ink() == Color.Black
     }
 }
+
+@Composable
+internal fun DialogSystemBars(color: Color) {
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
+    window.SystemBars(color)
+}
+
+// Each page paints behind the status bar before applying the remaining top inset to its controls.
+@Composable
+internal fun Modifier.pageInsets() =
+    windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
 
 class Main : FragmentActivity() {
     private var pending by mutableStateOf<Intent?>(null)
@@ -143,32 +155,35 @@ class Main : FragmentActivity() {
             }
             SeikaTheme(s) {
                 val scheme = MaterialTheme.colorScheme
-                SystemBars(scheme.background)
+                window.SystemBars(scheme.surface, scheme.background)
                 Surface(Modifier.fillMaxSize(), color = scheme.background) {
                     val c = h.calls
                     val a = h.active
                     val error = h.error
-                    val safe = if (c.pip) Modifier else Modifier.safeDrawingPadding().imePadding()
+                    val safe = if (c.pip) Modifier else Modifier.pageInsets().imePadding()
                     Box(safe.fillMaxSize()) {
                         key(s.rev) {
                             when {
                                 !h.ready ->
-                                    CircularProgressIndicator(Modifier.align(Alignment.Center))
+                                    CircularProgressIndicator(Modifier.align(Alignment.Center).safeDrawingPadding())
                                 c.owner != null && (!c.minimized || c.pip) -> CallPage(h)
                                 c.pip -> Text(t("Call ended"), Modifier.align(Alignment.Center))
                                 h.incoming != null -> Spacer(Modifier.fillMaxSize())
                                 h.locked -> Unlock(h)
-                                else ->
-                                    Column(Modifier.fillMaxSize()) {
-                                        val inCallChat = a === c.owner && c.chat == h.selected && h.chat != null &&
-                                            !model.adding && !model.settings && !model.find
-                                        if (c.owner != null && !inCallChat) ReturnToCall(h, a)
+                                else -> {
+                                    val inCallChat = a === c.owner && c.chat == h.selected && h.chat != null &&
+                                        !model.adding && !model.settings && !model.find
+                                    val showReturn = c.owner != null && !inCallChat
+                                    val pages = Modifier.fillMaxSize()
+                                    Column(if (showReturn) pages.safeDrawingPadding() else pages) {
+                                        if (showReturn) ReturnToCall(h, a)
                                         if (a == null) Login(h, model)
                                         else key(a.key) {
                                             if (!model.adding && !model.settings) LocalAccessPrompt(h)
                                             AppPages(h, a, model)
                                         }
                                     }
+                                }
                             }
                             if (!c.pip)
                                 h.incoming?.let { inc ->
@@ -447,7 +462,7 @@ fun Login(h: Hub, m: MobileModel) {
     BackHandler(enabled = adding || step != null || register) { back() }
     Column(
         Modifier.fillMaxSize().background(if (adding) scheme.surfaceContainerLow else scheme.surface)
-            .elasticScroll().padding(if (adding) 14.dp else 22.dp),
+            .safeDrawingPadding().elasticScroll().padding(if (adding) 14.dp else 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = if (adding) Arrangement.Top else Arrangement.Center,
     ) {

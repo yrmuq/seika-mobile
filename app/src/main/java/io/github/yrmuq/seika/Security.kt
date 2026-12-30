@@ -146,9 +146,11 @@ fun Security(h: Hub) {
             properties =
                 DialogProperties(
                     usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false,
                     securePolicy = SecureFlagPolicy.SecureOn,
                 ),
         ) {
+            DialogSystemBars(MaterialTheme.colorScheme.surface)
             Surface(Modifier.fillMaxSize()) {
                 var phase by remember { mutableStateOf(if (s.hasPin()) "verify" else "create") }
                 var first by remember { mutableStateOf("") }
@@ -206,7 +208,7 @@ fun Security(h: Hub) {
 fun Unlock(h: Hub) {
     var error by remember { mutableStateOf("") }
     val scan = fingerprint(h, false) { h.locked = false }
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         if (h.calls.owner != null)
             TextButton({ h.calls.minimized = false }) { Text(t("Back to call")) }
         Keypad(
