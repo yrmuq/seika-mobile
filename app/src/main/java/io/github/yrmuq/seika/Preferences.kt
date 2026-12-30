@@ -172,7 +172,8 @@ fun Preferences(h: Hub, a: Account, initialTab: String = "", close: () -> Unit) 
         val changed = fields.length() > 0 && name?.isBlank() != true && login?.isBlank() != true
         Column(Modifier.fillMaxSize().background(scheme.surfaceContainerLow),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.fillMaxWidth().background(scheme.surface).heightIn(min = if (compact) 56.dp else 63.dp)
+            Row(Modifier.fillMaxWidth().background(scheme.surface).safeDrawingPadding()
+                .heightIn(min = if (compact) 56.dp else 63.dp)
                 .padding(start = 6.dp, end = 13.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 IconButton(::back) { Icon(LineIcons.ArrowLeft, t("Back"), Modifier.size(21.dp)) }

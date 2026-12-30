@@ -383,6 +383,7 @@ fun Conversation(h: Hub, a: Account, id: String) {
         Modifier.fillMaxWidth()
             .then(if (profile) Modifier.blur(4.dp) else Modifier)
             .background(scheme.surface)
+            .safeDrawingPadding()
             .heightIn(min = headerHeight.dp)
             .padding(start = 2.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1575,10 +1576,11 @@ fun Picture(model: Any, cacheKey: String? = null) {
             .clickable { open = true },
     )
     if (open)
-        Dialog({ open = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Dialog({ open = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+            DialogSystemBars(Color.Black)
             var scale by remember { mutableFloatStateOf(1f) }
             var pos by remember { mutableStateOf(Offset.Zero) }
-            Box(Modifier.fillMaxSize().background(Color.Black)) {
+            Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
                 AsyncImage(
                     request,
                     null,
@@ -1599,7 +1601,7 @@ fun Picture(model: Any, cacheKey: String? = null) {
                 )
                 IconButton(
                     { open = false },
-                    Modifier.align(Alignment.TopEnd).safeDrawingPadding(),
+                    Modifier.align(Alignment.TopEnd),
                 ) {
                     Icon(LineIcons.X, t("Close"), tint = Color.White)
                 }

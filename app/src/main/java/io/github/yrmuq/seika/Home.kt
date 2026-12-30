@@ -257,7 +257,7 @@ fun Home(
             contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
             CalendarDay {
-                Column { ChatList(h, a, m, switcher) { editAccount = true } }
+                Column(Modifier.safeDrawingPadding()) { ChatList(h, a, m, switcher) { editAccount = true } }
             }
         }
         AnimatedVisibility(
@@ -274,7 +274,9 @@ fun Home(
                 ),
                 color = MaterialTheme.colorScheme.surface,
             ) {
-                Directory(h, a, lookup) { m.find = false }
+                Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    Directory(h, a, lookup) { m.find = false }
+                }
             }
         }
     }

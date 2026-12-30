@@ -108,9 +108,9 @@ class SampleActivity : FragmentActivity() {
             }
             SeikaTheme(h.config) {
                 val background = MaterialTheme.colorScheme.background
-                SystemBars(background)
+                window.SystemBars(MaterialTheme.colorScheme.surface, background)
                 Surface(
-                    Modifier.fillMaxSize().background(background).safeDrawingPadding(),
+                    Modifier.fillMaxSize().background(background).pageInsets(),
                     color = background,
                 ) {
                     when (screen) {
@@ -129,7 +129,7 @@ class SampleActivity : FragmentActivity() {
                         "reference-appearance" -> Preferences(h, a, "Appearance") { finish() }
                         "dev" ->
                             Column(
-                                Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
+                                Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Developer(h)
@@ -137,7 +137,7 @@ class SampleActivity : FragmentActivity() {
                         "reference-settings", "settings" -> Preferences(h, a) { finish() }
                         "messages" ->
                             Column(
-                                Modifier.padding(12.dp).verticalScroll(rememberScrollState()),
+                                Modifier.safeDrawingPadding().padding(12.dp).verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 fun sample(text: String = "", mine: Boolean = false) =

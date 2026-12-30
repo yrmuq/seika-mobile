@@ -100,7 +100,13 @@ internal suspend fun prepareReference(h: Hub, a: Account, theme: String, screen:
         return item
     }
     a.user.put("avatar_url", assets[0])
-    h.config.loadValues(mapOf("theme" to Appearance.read(theme).key, "language" to "ru"))
+    h.config.loadValues(
+        mapOf(
+            "theme" to Appearance.read(theme.removePrefix("material-")).key,
+            "material" to theme.startsWith("material-").toString(),
+            "language" to "ru",
+        )
+    )
     h.chats = listOf(
         chat(8, "Соня: Я за поездку в горы!", time(14, 36), 4),
         chat(9, "Марк: Отправил финальные файлы", time(13, 10), silent = true),
