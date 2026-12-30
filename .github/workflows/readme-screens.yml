@@ -73,7 +73,7 @@ jobs:
               assert not re.search('[А-Яа-яёЁ]', s)
               if name == 'SampleReference.kt':
                   # Frame the conversation and bot section with complete rows at 390 dp.
-                  omit = ('msg(1,', 'msg(2,', 'chat(5,', 'chat(7,', 'chat(11,')
+                  omit = ('chat(5,', 'chat(7,', 'chat(11,')
                   lines = [line for line in s.splitlines(keepends=True) if not line.lstrip().startswith(omit)]
                   assert len(lines) == len(s.splitlines()) - len(omit)
                   s = ''.join(lines)
@@ -99,7 +99,7 @@ jobs:
           adb shell input keyevent 82
           adb shell settings put system screen_off_timeout 600000
           adb shell wm density 320
-          adb shell wm size 780x1784
+          adb shell wm size 780x1708
           adb shell settings put system font_scale 1.0
           python3 - <<'PYTHON'
           import zipfile
@@ -110,6 +110,20 @@ jobs:
                       data = apk.read(name)
                       labels = [x for x in labels if x not in data]
               assert not labels, labels
+          PYTHON
+          cat > "$RUNNER_TEMP/launcher.py" <<'PYTHON'
+          import sys, re, subprocess, xml.etree.ElementTree as ET
+          root = ET.parse(sys.argv[1])
+          nodes = list(root.iter('node'))
+          if not any('Pixel Launcher' in n.get('text','') and 'responding' in n.get('text','') for n in nodes):
+              sys.exit(1)
+          for n in nodes:
+              if n.get('resource-id') == 'android:id/aerr_close' or n.get('text') == 'Close app':
+                  x,y,w,h = map(int,re.findall('[0-9]+',n.get('bounds')))
+                  subprocess.run(['adb','shell','input','tap',str((x+w)//2),str((y+h)//2)],check=True)
+                  print('Dismissed the emulator launcher dialog')
+                  sys.exit(0)
+          sys.exit(1)
           PYTHON
           adb install -r app/build/outputs/apk/full/debug/app-full-debug.apk
           app=io.github.yrmuq.seika.debug
@@ -127,11 +141,19 @@ jobs:
                   sleep 2
                   adb shell uiautomator dump /sdcard/reference.xml
                   adb exec-out cat /sdcard/reference.xml > "$RUNNER_TEMP/page.xml"
+                  if python3 "$RUNNER_TEMP/launcher.py" "$RUNNER_TEMP/page.xml"; then sleep 3; continue; fi
                   if grep -Fq 'Lily Morgan' "$RUNNER_TEMP/page.xml" && grep -Fq "$label" "$RUNNER_TEMP/page.xml"; then break 2; fi
                 done
                 echo "Waiting for $screen in $theme, pass $cycle"
               done
               sleep 2
+              adb shell uiautomator dump /sdcard/reference.xml
+              adb exec-out cat /sdcard/reference.xml > "$RUNNER_TEMP/page.xml"
+              if python3 "$RUNNER_TEMP/launcher.py" "$RUNNER_TEMP/page.xml"; then
+                sleep 4
+                adb shell uiautomator dump /sdcard/reference.xml
+                adb exec-out cat /sdcard/reference.xml > "$RUNNER_TEMP/page.xml"
+              fi
               adb exec-out screencap -p > "screenshots/$screen-$theme.png"
               if ! grep -Fq 'Lily Morgan' "$RUNNER_TEMP/page.xml" || ! grep -Fq "$label" "$RUNNER_TEMP/page.xml"; then
                 echo "Missing sample in $screen $theme" >> "$RUNNER_TEMP/issues"
