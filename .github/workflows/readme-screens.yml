@@ -1,0 +1,125 @@
+name: Capture English Android screens for README
+on:
+  push:
+    branches: [dev]
+    paths: ['.github/workflows/readme-screens.yml']
+permissions: {contents: read}
+jobs:
+  capture:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !**/*.[eE][nN][vV]*
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+          cache-read-only: true
+      - name: Set the offline sample to English for this run
+        shell: python
+        run: |
+          from pathlib import Path
+          import re
+          fixture = Path('app/src/debug/java/io/github/yrmuq/seika')
+          translations = {
+              "Alex Reed": "Alex Reed",
+              "Lily Morgan": "Lily Morgan",
+              "Mark Ellis": "Mark Ellis",
+              "Sophie Lane": "Sophie Lane",
+              "Ian Kim": "Ian Kim",
+              "Kate Miller": "Kate Miller",
+              "Andrew Shaw": "Andrew Shaw",
+              "Anna Berg": "Anna Berg",
+              "Weekend Plans": "Weekend Plans",
+              "Studio 12": "Studio 12",
+              "Weather": "Weather",
+              "Маяк": "Trail Guide",
+              "Sophie: Count me in for the hike!": "Sophie: Count me in for the hike!",
+              "Mark: Sent the final files": "Mark: Sent the final files",
+              "I have something to show you": "I have something to show you",
+              "Voice message": "Voice message",
+              "See you tonight!": "See you tonight!",
+              "Missed call": "Missed call",
+              "Have you seen the new trail?": "Have you seen the new trail?",
+              "Thanks for meeting up!": "Thanks for meeting up!",
+              "Photos from our walk": "Photos from our walk",
+              "Sunny tomorrow, 24°C": "Sunny tomorrow, 24°C",
+              "New trails to explore": "New trails to explore",
+              "Are you free on Saturday?": "Are you free on Saturday?",
+              "All day. What do you have in mind?": "All day. What do you have in mind?",
+              "I found a lake in the mountains. Want to go on Saturday?": "I found a lake in the mountains. Want to go on Saturday?",
+              "Absolutely! Can I see it?": "Absolutely! Can I see it?",
+              "Look, we can rent a boat there!": "Look, we can rent a boat there!",
+              "Gorgeous! Should we leave early?": "Gorgeous! Should we leave early?",
+              "Meet at the station at eight?": "Meet at the station at eight?",
+              "ru": "en",
+              "liza": "lily"
+          }
+          for name in ['SampleReference.kt', 'SampleActivity.kt']:
+              f = fixture / name
+              s = f.read_text()
+              for before, after in translations.items():
+                  s = s.replace('"' + before + '"', '"' + after + '"')
+              assert not re.search('[А-Яа-яёЁ]', s)
+              f.write_text(s)
+      - name: Build the existing offline sample
+        run: |
+          sdkmanager 'emulator' 'platform-tools' 'platforms;android-37.0' 'build-tools;36.0.0' 'system-images;android-35;google_apis;x86_64'
+          ./gradlew :app:assembleFullDebug -Pabi=x86_64
+      - name: Render both themes with the sample conversation
+        run: |
+          set -euo pipefail
+          sudo chown "$(id -u)" /dev/kvm
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/seika-android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME" screenshots
+          echo no | avdmanager create avd --name seika --package 'system-images;android-35;google_apis;x86_64' --force --path "$ANDROID_AVD_HOME/seika.avd" --device pixel_6
+          emulator -avd seika -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emu=$!
+          trap 'kill "$emu" 2>/dev/null || true; wait "$emu" 2>/dev/null || true' EXIT
+          timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
+          adb shell input keyevent 82
+          adb shell settings put system screen_off_timeout 600000
+          adb shell wm density 320
+          adb shell wm size 780x1784
+          adb shell settings put system font_scale 1.0
+          adb install -r app/build/outputs/apk/full/debug/app-full-debug.apk
+          app=io.github.yrmuq.seika.debug
+          for theme in dark light; do
+            if [[ "$theme" == dark ]]; then adb shell cmd uimode night yes; else adb shell cmd uimode night no; fi
+            for screen in chat list; do
+              adb shell am start -S -W -n "$app/io.github.yrmuq.seika.SampleActivity" --es screen "reference-$screen" --es theme "$theme"
+              label='Gorgeous! Should we leave early?'
+              if [[ "$screen" == list ]]; then label='Studio 12'; fi
+              for _ in {1..8}; do
+                sleep 3
+                adb shell uiautomator dump /sdcard/reference.xml
+                adb exec-out cat /sdcard/reference.xml > "$RUNNER_TEMP/page.xml"
+                if grep -Fq "$label" "$RUNNER_TEMP/page.xml"; then break; fi
+              done
+              grep -Fq 'Lily Morgan' "$RUNNER_TEMP/page.xml"
+              grep -Fq "$label" "$RUNNER_TEMP/page.xml"
+              python3 -c 'import pathlib, re, sys; assert not re.search("[А-Яа-яЁё]", pathlib.Path(sys.argv[1]).read_text())' "$RUNNER_TEMP/page.xml"
+              sleep 2
+              adb exec-out screencap -p > "screenshots/$screen-$theme.png"
+            done
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: android-conversations
+          path: screenshots/*.png
+          retention-days: 1
+          if-no-files-found: error
