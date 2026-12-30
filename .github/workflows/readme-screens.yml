@@ -99,7 +99,7 @@ jobs:
           adb shell input keyevent 82
           adb shell settings put system screen_off_timeout 600000
           adb shell wm density 320
-          adb shell wm size 780x1708
+          adb shell wm size 780x1800
           adb shell settings put system font_scale 1.0
           python3 - <<'PYTHON'
           import zipfile
@@ -130,6 +130,11 @@ jobs:
           for theme in dark light; do
             if [[ "$theme" == dark ]]; then adb shell cmd uimode night yes; else adb shell cmd uimode night no; fi
             for screen in chat list; do
+              if [[ "$screen" == list ]]; then
+                adb shell wm size 780x1800
+              else
+                adb shell wm size 780x1740
+              fi
               label='rent a boat'
               if [[ "$screen" == list ]]; then label='Studio 12'; fi
               for cycle in 1 2; do
@@ -155,6 +160,15 @@ jobs:
                 adb exec-out cat /sdcard/reference.xml > "$RUNNER_TEMP/page.xml"
               fi
               adb exec-out screencap -p > "screenshots/$screen-$theme.png"
+              if [[ "$screen" == chat ]]; then
+                adb shell wm size 780x1696
+                sleep 5
+                adb shell uiautomator dump /sdcard/reference.xml
+                adb exec-out cat /sdcard/reference.xml > "$RUNNER_TEMP/compact.xml"
+                if grep -Fq 'Lily Morgan' "$RUNNER_TEMP/compact.xml" && grep -Fq "$label" "$RUNNER_TEMP/compact.xml"; then
+                  adb exec-out screencap -p > "screenshots/compact-$theme.png"
+                fi
+              fi
               if ! grep -Fq 'Lily Morgan' "$RUNNER_TEMP/page.xml" || ! grep -Fq "$label" "$RUNNER_TEMP/page.xml"; then
                 echo "Missing sample in $screen $theme" >> "$RUNNER_TEMP/issues"
               fi
