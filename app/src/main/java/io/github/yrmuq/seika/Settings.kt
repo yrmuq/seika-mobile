@@ -21,7 +21,7 @@ private var strings by mutableStateOf(emptyMap<String, String>())
 
 internal val Context.seikaLabel get() = applicationInfo.loadLabel(packageManager).toString()
 
-private val placeholder = Regex("""\{[a-zA-Z0-9_]+}|%(?:[0-9]+[$])?[a-zA-Z]""")
+private val placeholder = Regex("""\{[a-zA-Z0-9_]+\}|%(?:[0-9]+[$])?[a-zA-Z]""")
 
 internal fun localizedValue(original: String, translation: String): String {
     fun markers(text: String) = placeholder.findAll(text).map { it.value }.sorted().toList()
