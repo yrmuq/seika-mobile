@@ -18,7 +18,26 @@
 
 Seika Mobile is a native Android client for [Seika Server](https://github.com/yrmuq/seika-server). It uses `Kotlin` and `Jetpack Compose` to bring chats and calls from several servers to one phone. Each account keeps its own session, drafts and outgoing messages.
 
-<table align="center"><tr><td align="center"><img src="assets/screenshot-dark.webp" alt="Dark Theme"><br>Dark Theme</td><td align="center"><img src="assets/screenshot-light.webp" alt="Light Theme"><br>Light Theme</td></tr></table>
+<table align="center">
+  <tr>
+    <td align="center"><a href="assets/screenshot-dark.webp"><img src="assets/screenshot-dark.webp" alt="Conversation with an image, a voice message and a draft in the dark theme" width="292"></a><br>Dark Theme</td>
+    <td align="center"><a href="assets/screenshot-light.webp"><img src="assets/screenshot-light.webp" alt="Conversation with an image, a voice message and a draft in the light theme" width="292"></a><br>Light Theme</td>
+  </tr>
+</table>
+
+The screenshots show an offline conversation with sample data.
+
+<details>
+<summary>View the chat list in both themes</summary>
+
+<table align="center">
+  <tr>
+    <td align="center"><a href="assets/chat-list-dark.webp"><img src="assets/chat-list-dark.webp" alt="Chat list with groups, contacts and unread messages in the dark theme" width="292"></a><br>Dark Theme</td>
+    <td align="center"><a href="assets/chat-list-light.webp"><img src="assets/chat-list-light.webp" alt="Chat list with groups, contacts and unread messages in the light theme" width="292"></a><br>Light Theme</td>
+  </tr>
+</table>
+
+</details>
 
 ---
 
