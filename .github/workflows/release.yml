@@ -1,0 +1,27 @@
+name: Android release
+on:
+  schedule:
+    - cron: "0 17 * * 5"
+  workflow_dispatch:
+    inputs:
+      bump:
+        type: choice
+        description: Release increment
+        options: [major, minor, patch]
+        required: true
+      fixes_only:
+        description: Confirm that a manual patch contains only fixes
+        type: boolean
+        default: false
+permissions: {}
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    permissions: {contents: write, actions: write, pull-requests: read}
+    uses: yrmuq/.github/.github/workflows/release.yml@main
+    with:
+      bump: ${{ github.event_name == 'schedule' && 'patch' || inputs.bump }}
+      fixes_only: ${{ inputs.fixes_only || false }}
+    secrets:
+      ANDROID_STORE: ${{ secrets.SEIKA_ANDROID_RELEASE_KEYSTORE }}
+      ANDROID_PASSWORD: ${{ secrets.SEIKA_ANDROID_RELEASE_PASSWORD }}

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background>
+        <shape android:shape="rectangle">
+            <gradient android:angle="315" android:startColor="#944656"
+                android:centerColor="#702D39" android:endColor="#481821" />
+        </shape>
+    </background>
+    <foreground>
+        <!-- The circular artwork fills the 72 dp viewport of the 108 dp adaptive layer. -->
+        <inset android:inset="16.666667%">
+            <bitmap android:src="@drawable/seika" android:gravity="fill" android:filter="true" />
+        </inset>
+    </foreground>
+</adaptive-icon>

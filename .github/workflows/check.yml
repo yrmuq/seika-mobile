@@ -1,0 +1,20 @@
+name: Android checks
+on:
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package:
+    uses: yrmuq/.github/.github/workflows/project-check.yml@main
+  trivy:
+    uses: ./.github/workflows/trivy.yml
+  check:
+    if: always() && !cancelled()
+    needs: [package, trivy]
+    runs-on: ubuntu-26.04
+    steps:
+      - run: test "${{ needs.package.result }}" = success && test "${{ needs.trivy.result }}" = success
