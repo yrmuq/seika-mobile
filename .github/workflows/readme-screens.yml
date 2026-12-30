@@ -71,6 +71,12 @@ jobs:
               for before, after in translations.items():
                   s = s.replace('"' + before + '"', '"' + after + '"')
               assert not re.search('[А-Яа-яёЁ]', s)
+              if name == 'SampleReference.kt':
+                  # Frame the conversation and bot section with complete rows at 390 dp.
+                  omit = ('msg(1,', 'msg(2,', 'chat(5,', 'chat(7,', 'chat(11,')
+                  lines = [line for line in s.splitlines(keepends=True) if not line.lstrip().startswith(omit)]
+                  assert len(lines) == len(s.splitlines()) - len(omit)
+                  s = ''.join(lines)
               f.write_text(s)
       - name: Build the existing offline sample
         run: |
