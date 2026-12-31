@@ -482,7 +482,7 @@ fun Login(h: Hub, m: MobileModel) {
             )
             Text(
                 t(when {
-                    step != null -> "Verification"
+                    step != null -> "Two-factor authentication"
                     register -> if (adding) "Create account" else "Registration"
                     else -> "Sign in to {app}"
                 }).replace("{app}", h.app.seikaLabel),
@@ -517,7 +517,7 @@ fun Login(h: Hub, m: MobileModel) {
             } else {
                 if (step.str("totp_secret").isNotEmpty())
                     SelectionContainer { Text(step.str("totp_secret")) }
-                LoginField(code, "Authenticator code", LineIcons.ShieldCheck, KeyboardType.NumberPassword) { code = it }
+                LoginField(code, "Code from your 2FA app", LineIcons.ShieldCheck, KeyboardType.NumberPassword) { code = it }
             }
             Button(
                 {
@@ -563,7 +563,12 @@ fun Login(h: Hub, m: MobileModel) {
                 shape = if (adding) CircleShape else MaterialTheme.shapes.small,
                 enabled = !busy && (step != null || !register || gender in genderOptions),
             ) {
-                Text(if (register && step == null) t("Register") else t("Sign in"), fontSize = 15.sp)
+                val action = when {
+                    step != null -> "Confirm"
+                    register -> "Register"
+                    else -> "Sign in"
+                }
+                Text(t(action), fontSize = 15.sp)
             }
             if (step == null)
                 TextButton(
