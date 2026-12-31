@@ -157,7 +157,10 @@ class SampleActivity : FragmentActivity() {
                                 Bubble(
                                     h,
                                     a,
-                                    sample("**Agenda** · [Notes](https://example.org)"),
+                                    sample("**Agenda** · [Notes](https://example.org)").put(
+                                        "buttons",
+                                        JSONArray().put(json("sign" to "Open notes", "url" to "https://example.org")),
+                                    ),
                                     draft,
                                 )
                                 val files =

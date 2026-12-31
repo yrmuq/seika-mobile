@@ -992,7 +992,8 @@ private fun LinkButton(
         contentPadding = PaddingValues(0.dp),
         colors = colors,
     ) {
-        Box(Modifier.fillMaxWidth().defaultMinSize(minHeight = 40.dp)) {
+        // Fill the touch target so Material adds no transparent gap above the button.
+        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Text(
                 sign,
                 Modifier.align(Alignment.Center).padding(horizontal = 12.dp, vertical = 8.dp),
@@ -1407,7 +1408,7 @@ internal fun Bubble(
                     }
                     else -> {
                         Column(
-                            Modifier.fillMaxWidth().padding(top = 2.dp),
+                            Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             for (pair in validButtons.chunked(2)) {
