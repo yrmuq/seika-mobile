@@ -1069,7 +1069,12 @@ private fun MessageStamp(
                         .clickable(enabled = readers.isNotEmpty()) { show = !show },
                     tint = if (readers.isEmpty()) color else MaterialTheme.colorScheme.onSoftAccent.readableOn(background, color),
                 )
-                DropdownMenu(show, { show = false }) {
+                DropdownMenu(
+                    expanded = show,
+                    onDismissRequest = { show = false },
+                    shadowElevation = 0.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
                         readers.forEach {
                             Avatar(a, it, it.str("display_name"), s.metric("read_avatar"))
