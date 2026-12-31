@@ -19,21 +19,19 @@ app=io.github.yrmuq.seika.debug
 
 # Read the dominant color across each row so the clock, camera cutout and controls are ignored.
 check_status_bar() {
-    python3 - "$1" <<'STATUS'
+    # Finish writing the frame before transferring it. A streaming capture can end mid-row.
+    adb shell 'screencap > /data/local/tmp/seika-status.raw'
+    adb pull /data/local/tmp/seika-status.raw "$RUNNER_TEMP/seika-status.raw"
+    adb shell rm /data/local/tmp/seika-status.raw
+    python3 - "$1" "$RUNNER_TEMP/seika-status.raw" <<'STATUS'
 from collections import Counter
-import struct, subprocess, sys
+from pathlib import Path
+import struct, sys
 
-# Use the framed shell transport and retry only incomplete captures.
-for attempt in range(3):
-    raw = subprocess.check_output(["adb", "shell", "-T", "screencap"])
-    if len(raw) >= 16:
-        width, height, fmt = struct.unpack_from("<III", raw)
-        assert width > 0 and height > 0 and fmt in (1, 2), (width, height, fmt)
-        if len(raw) == 16 + width * height * 4:
-            break
-    print(f"{sys.argv[1]} incomplete screenshot ({len(raw)} bytes), attempt {attempt + 1}")
-else:
-    raise AssertionError(f"{sys.argv[1]}: no complete screenshot")
+raw = Path(sys.argv[2]).read_bytes()
+width, height, fmt = struct.unpack_from("<III", raw)
+assert width > 0 and height > 0 and fmt in (1, 2), (width, height, fmt)
+assert len(raw) == 16 + width * height * 4, (width, height, len(raw))
 pixels = memoryview(raw)[-width * height * 4:]
 def background(y):
     line = pixels[y * width * 4:(y + 1) * width * 4]
