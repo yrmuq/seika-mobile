@@ -23,9 +23,17 @@ check_status_bar() {
 from collections import Counter
 import struct, subprocess, sys
 
-raw = subprocess.check_output(["adb", "exec-out", "screencap"])
-width, height, fmt = struct.unpack_from("<III", raw)
-assert fmt in (1, 2) and len(raw) >= width * height * 4, (width, height, fmt)
+# Use the framed shell transport and retry only incomplete captures.
+for attempt in range(3):
+    raw = subprocess.check_output(["adb", "shell", "-T", "screencap"])
+    if len(raw) >= 16:
+        width, height, fmt = struct.unpack_from("<III", raw)
+        assert width > 0 and height > 0 and fmt in (1, 2), (width, height, fmt)
+        if len(raw) == 16 + width * height * 4:
+            break
+    print(f"{sys.argv[1]} incomplete screenshot ({len(raw)} bytes), attempt {attempt + 1}")
+else:
+    raise AssertionError(f"{sys.argv[1]}: no complete screenshot")
 pixels = memoryview(raw)[-width * height * 4:]
 def background(y):
     line = pixels[y * width * 4:(y + 1) * width * 4]
