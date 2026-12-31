@@ -20,8 +20,16 @@ app=io.github.yrmuq.seika.debug
 # Read the dominant color across each row so the clock, camera cutout and controls are ignored.
 check_status_bar() {
     # Finish writing the frame before transferring it. A streaming capture can end mid-row.
-    adb shell 'screencap > /data/local/tmp/seika-status.raw'
-    adb pull /data/local/tmp/seika-status.raw "$RUNNER_TEMP/seika-status.raw"
+    local attempt
+    for attempt in 1 2 3; do
+        sleep 1
+        if adb shell 'screencap > /data/local/tmp/seika-status.raw' &&
+            adb pull /data/local/tmp/seika-status.raw "$RUNNER_TEMP/seika-status.raw"; then
+            break
+        fi
+        echo "$1: failed to capture status bar (attempt $attempt)" >&2
+        if [[ $attempt == 3 ]]; then return 1; fi
+    done
     adb shell rm /data/local/tmp/seika-status.raw
     python3 - "$1" "$RUNNER_TEMP/seika-status.raw" <<'STATUS'
 from collections import Counter
