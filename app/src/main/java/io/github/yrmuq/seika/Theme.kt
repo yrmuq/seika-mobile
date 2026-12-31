@@ -202,7 +202,8 @@ private fun seikaTypography(message: Int, menu: Int, action: Int): Typography {
             displaySmall = displaySmall.seika(36, FontWeight.Bold),
             headlineLarge = headlineLarge.seika(32, FontWeight.ExtraBold),
             headlineMedium = headlineMedium.seika(28, FontWeight.ExtraBold),
-            headlineSmall = headlineSmall.seika(24, FontWeight.ExtraBold),
+            // Material uses this style for alert and confirmation titles.
+            headlineSmall = headlineSmall.seika(17, FontWeight.SemiBold),
             titleLarge = titleLarge.seika(22, FontWeight.Bold),
             titleMedium = titleMedium.seika(16, FontWeight.Bold),
             titleSmall = titleSmall.seika(14, FontWeight.SemiBold),

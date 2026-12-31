@@ -186,7 +186,7 @@ internal fun TouchMenu(open: Boolean, dismiss: () -> Unit, items: @Composable Co
             exit = fadeOut(tween(105)) + slideOutVertically(tween(105)) { gap },
         ) {
             Surface(Modifier.width(224.dp), shape = RoundedCornerShape(18.dp), color = scheme.surface,
-                shadowElevation = 12.dp, border = BorderStroke(1.dp, scheme.outlineVariant)) {
+                border = BorderStroke(1.dp, scheme.outlineVariant)) {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(6.dp), content = items)
             }
         }
