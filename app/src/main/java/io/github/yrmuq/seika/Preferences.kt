@@ -316,9 +316,16 @@ fun Preferences(h: Hub, a: Account, initialTab: String = "", close: () -> Unit) 
                         Panel {
                             Choice("Delivery", s.mode(a), modes) { h.alerts.enable(a, it) }
                             Rule()
+                            Choice("Grouping", s.grouping.key,
+                                NotificationGrouping.entries.associate { it.key to it.label },
+                                change = h.alerts.groups::select)
+                            Rule()
                             Choice("Preview", s[privacy], mapOf(
                                 "0" to "Full text", "1" to "Sender", "2" to "Hidden",
-                            )) { s[privacy] = it }
+                            )) {
+                                s[privacy] = it
+                                h.alerts.groups.changed()
+                            }
                             Rule()
                             Choice("Notification style", s["notification_style"].ifBlank { "a" },
                                 linkedMapOf("a" to "Style A", "b" to "Style B")) {

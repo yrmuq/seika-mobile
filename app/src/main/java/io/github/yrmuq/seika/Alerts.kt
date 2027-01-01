@@ -50,6 +50,7 @@ internal class NotificationReads {
 class Alerts(val h: Hub) {
     private val app = h.app
     private val nm = app.getSystemService(NotificationManager::class.java)
+    internal val groups = NotificationGroups(h, nm)
     private class Pending(val account: String, val chat: String, val tag: String, val deadline: Long,
         var createdAt: Instant?, val job: Deferred<Boolean>)
     private class Posted(val chat: String, val tag: String, val createdAt: Instant)
@@ -214,7 +215,7 @@ class Alerts(val h: Hub) {
         val latest = posted.filterKeys { it.startsWith(a.key + ":") }.values.associateBy { it.tag }
         runCatching {
             for (entry in nm.activeNotifications) {
-                if (entry.id != 2) continue
+                if (entry.id != MESSAGE_ID) continue
                 val extras = entry.notification.extras
                 if (extras.getString("account") != a.key) continue
                 val chat = extras.getString("chat") ?: continue
@@ -222,15 +223,16 @@ class Alerts(val h: Hub) {
                 // Older notifications only record whole milliseconds. Keep an ambiguous last one.
                 val sent = notificationTime(extras.getString("created_at"))
                     ?: Instant.ofEpochMilli(entry.notification.`when`).plusNanos(999_999)
-                if (reads.covers(a.key, chat, sent)) nm.cancel(entry.tag, 2)
+                if (reads.covers(a.key, chat, sent)) nm.cancel(entry.tag, MESSAGE_ID)
             }
         }
         for (entry in latest.values) {
-            if (reads.covers(a.key, entry.chat, entry.createdAt)) nm.cancel(entry.tag, 2)
+            if (reads.covers(a.key, entry.chat, entry.createdAt)) nm.cancel(entry.tag, MESSAGE_ID)
         }
         posted.entries.removeAll { (key, entry) ->
             key.startsWith(a.key + ":") && reads.covers(a.key, entry.chat, entry.createdAt)
         }
+        groups.changed()
     }
 
     fun dismiss(a: Account, id: String) {
@@ -238,16 +240,17 @@ class Alerts(val h: Hub) {
         rings.values.filter { it.account.key == a.key && it.chat == id }
             .forEach { cancelCall(a, it.call, false) }
         posted.entries.removeAll { (key, entry) -> key.startsWith(a.key + ":") && entry.chat == id }
-        nm.cancel(a.key + id, 2)
+        nm.cancel(a.key + id, MESSAGE_ID)
         runCatching {
             nm.activeNotifications
                 .filter {
-                    it.id == 2 &&
+                    it.id == MESSAGE_ID &&
                         it.notification.extras.getString("account") == a.key &&
                         it.notification.extras.getString("chat") == id
                 }
-                .forEach { nm.cancel(it.tag, 2) }
+                .forEach { nm.cancel(it.tag, MESSAGE_ID) }
         }
+        groups.changed()
     }
 
     fun deleted(a: Account, chat: String, item: String) {
@@ -256,16 +259,17 @@ class Alerts(val h: Hub) {
         waiting.remove(delivery)?.job?.cancel()
         val latest = posted.filterKeys { it.startsWith(a.key + ":") }.entries.associateBy { it.value.tag }
         val record = posted.remove(delivery)
-        if (record != null && latest[record.tag]?.key == delivery) nm.cancel(record.tag, 2)
+        if (record != null && latest[record.tag]?.key == delivery) nm.cancel(record.tag, MESSAGE_ID)
         // The system can outlive our process. Never retract a newer replacement in the same group.
         runCatching {
             for (entry in nm.activeNotifications) {
                 val extras = entry.notification.extras
-                if (entry.id == 2 && entry.tag !in latest && extras.getString("account") == a.key &&
+                if (entry.id == MESSAGE_ID && entry.tag !in latest && extras.getString("account") == a.key &&
                     extras.getString("chat") == chat && extras.getString("message_id") == item)
-                    nm.cancel(entry.tag, 2)
+                    nm.cancel(entry.tag, MESSAGE_ID)
             }
         }
+        groups.changed()
         rememberDelivery(a, item)
     }
 
@@ -347,7 +351,9 @@ class Alerts(val h: Hub) {
                 if (chat.optInt("unread_count") <= 0) return true
                 val items = a.list("chats/${event.chat}/messages?limit=20")
                 val cutoff = maxOf(since, Instant.now().minusSeconds(86400))
-                val missed = recoveredAlerts(items, cutoff, a.uid, chat.str("kind") == "group", chat.muted())
+                val missed = recoveredAlerts(
+                    items, cutoff, a.uid, chat.str("kind") == "group", chat.muted(), h.config.grouping,
+                )
                 for (m in missed) {
                     if (a.removed || a.signingOut) return true
                     if (seen(a, m.id) || reads.covers(a.key, event.chat, notificationTime(m.str("created_at"))))
@@ -388,13 +394,10 @@ class Alerts(val h: Hub) {
         val sent = notificationTime(event.created)
         if (reads.covers(a.key, id, sent)) return true
         val isGroupHint = h.active === a && h.chats.find { it.id == id }?.str("kind") == "group"
-        val waitTag =
-            when {
-                sent == null -> a.key + ":msg:" + item
-                collapse.isNotBlank() -> a.key + ":" + id + ":" + collapse
-                isGroupHint -> a.key + id
-                else -> a.key + ":msg:" + item
-            }
+        // The push contains no author. Keep every item until its sender is known.
+        val waitTag = if (sent == null || h.config.grouping == NotificationGrouping.SENDER)
+            a.key + ":msg:" + item
+        else messageTag(a.key, id, item, collapse, isGroupHint, null)
         waiting[delivery]?.let { return waitFor(it.job) }
         val now = android.os.SystemClock.elapsedRealtime()
         val previous = waiting.values.firstOrNull { it.tag == waitTag && it.deadline > now }
@@ -456,18 +459,16 @@ class Alerts(val h: Hub) {
                                 putString("created_at", created.toString())
                             }
                         )
-                val notifyTag =
-                    when {
-                        collapse.isNotBlank() -> a.key + ":" + id + ":" + collapse
-                        isGroup -> a.key + id
-                        else -> a.key + ":msg:" + item
-                    }
+                val group = senderGroup(a.key, id, m)
+                val notifyTag = messageTag(a.key, id, item, collapse, isGroup,
+                    group.takeIf { h.config.grouping == NotificationGrouping.SENDER })
                 coroutineContext.ensureActive()
                 if (a.removed || a.signingOut || delivery in posted || seen(a, item) ||
                     reads.covers(a.key, id, created)) return@async true
                 if ((isGroup || collapse.isNotBlank()) &&
                     posted.values.any { it.tag == notifyTag && it.createdAt > created }) return@async true
-                nm.notify(notifyTag, 2, builder.build())
+                groups.prepare(builder, group, sender.takeIf { level < 2 })
+                groups.post(notifyTag, builder, group)
                 val record = Posted(id, notifyTag, created)
                 posted[delivery] = record
                 if (posted.size > 512) posted.remove(posted.keys.first())
@@ -603,9 +604,9 @@ class Alerts(val h: Hub) {
                 coroutineContext.ensureActive()
                 if (!a.removed && !a.signingOut && posted.values.lastOrNull { it.tag == notifyTag } === record &&
                     h.config.number(a.key + ".privacy", 0) == level &&
-                    nm.activeNotifications.any { it.tag == notifyTag && it.id == 2 &&
+                    nm.activeNotifications.any { it.tag == notifyTag && it.id == MESSAGE_ID &&
                         it.notification.extras.getString("message_id") == item })
-                    nm.notify(notifyTag, 2, builder.setOnlyAlertOnce(true).build())
+                    groups.post(notifyTag, builder, group, update = true)
                 true
             } catch (e: CancellationException) {
                 throw e
@@ -915,6 +916,7 @@ class Connection : Service() {
 class Actions : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         val h = c.hub
+        if (i.action == DISMISS_MESSAGE) h.alerts.groups.changed()
         if (i.action == "end")
             i.getStringExtra("call")?.let { id -> h.task { h.calls.end(expectedCall = id) } }
         if (i.action == "reject") {

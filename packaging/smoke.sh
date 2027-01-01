@@ -204,20 +204,24 @@ assert int(re.findall(r"\d+", title.get("bounds"))[1]) < 90
 DIRECTORY
 }
 
+adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS
 for theme in light dark rose-white rose-black material-light material-dark; do
-    screens=(list chat)
+    screens=(list chat notifications)
     if [[ $theme == dark ]]; then screens+=(call stream); fi
     if [[ $theme == dark || $theme == rose-white ]]; then screens+=(directory); fi
     if [[ $theme == light ]]; then screens+=(profile settings appearance login); fi
     for screen in "${screens[@]}"; do
         name="reference-$screen-$theme"
-        if [[ $screen == directory && $theme == rose-white ]]; then
+        if [[ $screen == notifications && $theme == rose-white ]]; then
             adb shell wm size 350x720
             adb shell settings put system font_scale 1.15
         fi
+        check_stacks=false
+        if [[ $screen == notifications && $theme == light ]]; then check_stacks=true; fi
         adb shell am start -S -W -n "$app/io.github.yrmuq.seika.SampleActivity" \
-            --es screen "reference-$screen" --es theme "$theme"
+            --es screen "reference-$screen" --es theme "$theme" --ez checkStacks "$check_stacks"
         sleep 3
+        if [[ $check_stacks == true ]]; then sleep 3; fi
         adb shell pidof "$app" || { adb logcat -d -b crash; exit 1; }
         adb shell uiautomator dump /sdcard/reference.xml
         adb exec-out cat /sdcard/reference.xml > "$RUNNER_TEMP/$name.xml"
@@ -234,6 +238,7 @@ required = {
     "stream": ["Лиза Миронова", "Громкость собеседника", "Громкость трансляции", "Скрыть", "Завершить звонок"],
     "profile": ["Профиль", "Лиза Миронова", "@liza"],
     "settings": ["Настройки", "Алексей Волков", "Оформление", "Безопасность"],
+    "notifications": ["Уведомления", "Группировка", "Отправитель"],
     "appearance": ["Оформление", "Rose White", "Rose Black", "Material You"],
     "login": ["Вход в Seika", "Войти"],
 }
@@ -244,6 +249,18 @@ if sys.argv[2] == "chat":
                "Давай в восемь у метро?" in node.get("text", "") for node in nodes)
 VERIFY
         if [[ $screen != profile ]]; then check_status_bar "$name"; fi
+        if [[ $screen == notifications && ( $theme == light || $theme == dark || $theme == rose-white ) ]]; then
+            tap_label "$RUNNER_TEMP/$name.xml" "Группировка"
+            sleep 1
+            adb shell uiautomator dump /sdcard/choice.xml
+            adb exec-out cat /sdcard/choice.xml > "$RUNNER_TEMP/choice.xml"
+            adb exec-out screencap -p > "login-reference-grouping-$theme.png"
+            tap_label "$RUNNER_TEMP/choice.xml" "Приложение"
+            sleep 1
+            adb shell uiautomator dump /sdcard/selected.xml
+            adb exec-out cat /sdcard/selected.xml > "$RUNNER_TEMP/selected.xml"
+            grep -Fq 'text="Приложение"' "$RUNNER_TEMP/selected.xml"
+        fi
         if [[ $screen == directory ]]; then
             echo "Checking directory size, swipe, close and back"
             view="$RUNNER_TEMP/directory.xml"

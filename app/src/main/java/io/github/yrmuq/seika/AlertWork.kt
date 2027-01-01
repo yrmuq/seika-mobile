@@ -28,17 +28,17 @@ internal fun missedMessages(items: List<Obj>, since: Instant, uid: String): List
     }
 
 // History is oldest first. Collapse only alerts which would replace each other on Android.
-internal fun recoveredAlerts(items: List<Obj>, since: Instant, uid: String, group: Boolean, muted: Boolean) =
+internal fun recoveredAlerts(
+    items: List<Obj>, since: Instant, uid: String, group: Boolean, muted: Boolean,
+    grouping: NotificationGrouping,
+) =
     missedMessages(items, since, uid)
         .filter { !muted || (it.str("priority") == "critical" && it.optBoolean("bypass_mute")) }
         .asReversed()
         .distinctBy { message ->
-            val collapse = message.str("collapse")
-            when {
-                collapse.isNotBlank() -> "collapse/$collapse"
-                group -> "group"
-                else -> "message/" + message.id
-            }
+            // All messages in a recovery page belong to one account and chat.
+            val sender = if (grouping == NotificationGrouping.SENDER) senderGroup("", "", message) else null
+            messageTag("", "", message.id, message.str("collapse"), group, sender)
         }
 
 internal fun incomingCaller(state: Obj, call: String, uid: String, recovering: Boolean = false): String? {

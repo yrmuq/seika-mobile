@@ -103,6 +103,7 @@ class Hub(val app: Application) {
         checkLocalAccess()
         choose(accounts.firstOrNull { it.key == config["active"] } ?: accounts.firstOrNull())
         ready = true
+        alerts.groups.changed()
         runCatching { observeNetwork(app, ::networkChanged) }
         background()
         accounts.forEach(::requestFlush)
