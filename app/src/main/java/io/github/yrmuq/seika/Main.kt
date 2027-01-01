@@ -145,6 +145,7 @@ class Main : FragmentActivity() {
                 pending = null
                 if (i != null && a != null && i.getStringExtra("nonce") == h.nonce) {
                     val id = i.getStringExtra("chat").orEmpty()
+                    h.alerts.groups.changed()
                     if (a !== h.active) h.choose(a)
                     if (id.isNotEmpty()) h.open(id)
                     model.adding = false

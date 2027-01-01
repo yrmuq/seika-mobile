@@ -45,9 +45,61 @@ class AlertDeliveryTest {
         val critical = bot(4, true)
         val ordinary = bot(5, false)
         val rows = listOf(first, next, bot(3, true), critical, ordinary)
-        assertEquals(listOf(ordinary, next, first), recoveredAlerts(rows, since, "self", false, false))
-        assertEquals(listOf(ordinary, next), recoveredAlerts(rows, since, "self", true, false))
-        assertEquals(listOf(critical), recoveredAlerts(rows, since, "self", true, true))
+        for (mode in NotificationGrouping.entries) {
+            assertEquals(listOf(ordinary, next, first), recoveredAlerts(rows, since, "self", false, false, mode))
+            assertEquals(listOf(critical), recoveredAlerts(rows, since, "self", true, true, mode))
+        }
+        assertEquals(listOf(ordinary, next),
+            recoveredAlerts(rows, since, "self", true, false, NotificationGrouping.APPLICATION))
+        assertEquals(listOf(ordinary, next, first),
+            recoveredAlerts(rows, since, "self", true, false, NotificationGrouping.SENDER))
+    }
+
+    @Test
+    fun senderStacksAreStableAcrossChatsButIsolateIdenticalNamesAndAccounts() {
+        assertEquals(NotificationGrouping.SENDER, NotificationGrouping.from(""))
+        assertEquals(NotificationGrouping.SENDER, NotificationGrouping.from("unknown"))
+        assertEquals(NotificationGrouping.APPLICATION, NotificationGrouping.from("application"))
+        val user = json("sender_user_id" to "1", "sender_name" to "Alex")
+        val other = json("sender_user_id" to "2", "sender_name" to "Alex")
+        val bot = json("sender_bot_id" to "1", "sender_name" to "Alex")
+        val group = senderGroup("a", "direct", user)
+        assertNotEquals(group, senderGroup("a", "direct", other))
+        assertNotEquals(group, senderGroup("a", "direct", bot))
+        assertNotEquals(group, senderGroup("b", "direct", user))
+        assertEquals(group, senderGroup("a", "shared", user.put("sender_name", "Sam")))
+        assertNotEquals(senderGroup("a", "one", Obj()), senderGroup("a", "two", Obj()))
+    }
+
+    @Test
+    fun groupingKeepsSeparateCardsAndRespectsExplicitBotReplacements() {
+        fun card(item: String, key: String?, collapse: String = "", chat: String = "chat") =
+            messageTag("account", chat, item, collapse, true, key)
+        assertNotEquals(card("1", "user"), card("2", "user"))
+        assertEquals(card("1", null), card("2", null))
+        assertEquals("accountchat", card("1", null))
+        assertEquals("account:msg:1", messageTag("account", "chat", "1", "", false, null))
+        assertEquals("account:chat:job", card("1", null, "job"))
+        assertEquals(card("1", "a", "job"), card("2", "a", "job"))
+        assertNotEquals(card("1", "a", "job"), card("2", "b", "job"))
+        assertNotEquals(card("1", "a", "job"), card("2", "a", "job", "other"))
+    }
+
+    @Test
+    fun recoveryKeepsDifferentGroupAuthorsAndDistinctBotsWithMatchingCollapseKeys() {
+        val since = Instant.parse("2026-01-01T10:00:00Z")
+        fun row(id: Int) = json("id" to id.toString(), "created_at" to since.plusSeconds(id.toLong()).toString())
+        fun bot(id: Int, author: String) = row(id).put("sender_bot_id", author)
+            .put("priority", "normal").put("collapse", "job")
+        val a = row(1).put("sender_user_id", "first")
+        val b = row(2).put("sender_user_id", "second")
+        val c = bot(4, "one")
+        val d = bot(5, "two")
+        val rows = listOf(a, b, bot(3, "one"), c, d)
+        assertEquals(listOf(d, c, b, a),
+            recoveredAlerts(rows, since, "me", true, false, NotificationGrouping.SENDER))
+        assertEquals(listOf(d, b),
+            recoveredAlerts(rows, since, "me", true, false, NotificationGrouping.APPLICATION))
     }
 
     @Test

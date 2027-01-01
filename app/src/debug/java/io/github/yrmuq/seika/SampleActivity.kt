@@ -82,6 +82,9 @@ class SampleActivity : FragmentActivity() {
                 var prepared by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) {
                     prepareReference(h, a, intent.getStringExtra("theme").orEmpty(), screen)
+                    if (screen == "reference-notifications" && intent.getBooleanExtra("checkStacks", false)) {
+                        checkNotificationStacks(h, a)
+                    }
                     if (screen == "reference-list") {
                         h.accounts = listOf(a)
                         h.active = a
@@ -127,6 +130,7 @@ class SampleActivity : FragmentActivity() {
                         "reference-chat", "header" -> Column { Conversation(h, a, "1") }
                         "reference-profile" -> Profile(h, a, h.chats.first { it.id == "1" }) { finish() }
                         "reference-appearance" -> Preferences(h, a, "Appearance") { finish() }
+                        "reference-notifications" -> Preferences(h, a, "Notifications") { finish() }
                         "dev" ->
                             Column(
                                 Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(12.dp),

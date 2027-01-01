@@ -1,5 +1,8 @@
 package io.github.yrmuq.seika
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -10,11 +13,57 @@ import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 
 private const val landscape = "55cf3458-5cc2-4c0f-b347-267008d71904"
 private const val recording = "f19c45ca-4808-47b6-b405-6d51ee73011e"
+
+/** Exercise the Android notification manager with offline messages on the smoke emulator. */
+internal suspend fun checkNotificationStacks(h: Hub, a: Account) {
+    val nm = h.app.getSystemService(NotificationManager::class.java)
+    val channel = "reference-messages"
+    nm.createNotificationChannel(NotificationChannel(channel, "Sample", NotificationManager.IMPORTANCE_LOW))
+    val groups = h.alerts.groups
+    fun active() = nm.activeNotifications.filter { it.notification.channelId == channel }
+    suspend fun expectStacks(keys: Set<String>) = withTimeout(5000) {
+        while (true) {
+            val stacks = active().groupBy { it.notification.group }
+            if (stacks.keys == keys && stacks.values.all { entries ->
+                    entries.count { it.id == MESSAGE_ID } == 2 && entries.count {
+                        it.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0 &&
+                            it.notification.groupAlertBehavior == Notification.GROUP_ALERT_CHILDREN
+                    } == 1
+                }) break
+            delay(100)
+        }
+    }
+    try {
+        val keys = listOf("first", "second").map { chat ->
+            val key = senderGroup(a.key, chat, json("sender_user_id" to chat))
+            repeat(2) { index ->
+                val item = "$chat-$index"
+                val builder = Notification.Builder(h.app, channel).setSmallIcon(R.drawable.status)
+                    .setContentTitle("Alex").addExtras(android.os.Bundle().apply {
+                        putString("account", a.key)
+                        putString("chat", chat)
+                        putString("message_id", item)
+                    })
+                groups.prepare(builder, key, "Alex")
+                groups.post(messageTag(a.key, chat, item, "", true, key), builder, key)
+            }
+            key
+        }
+        expectStacks(keys.toSet())
+        h.alerts.dismiss(a, "first")
+        expectStacks(setOf(keys.last()))
+    } finally {
+        active().forEach { nm.cancel(it.tag, it.id) }
+        nm.deleteNotificationChannel(channel)
+    }
+}
 
 /** Optional reference images are supplied to the debug app locally, never bundled. */
 private fun landscapeFile(target: File) {
