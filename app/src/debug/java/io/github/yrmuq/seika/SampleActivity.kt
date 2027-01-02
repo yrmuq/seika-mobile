@@ -10,6 +10,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.*
@@ -139,6 +140,17 @@ class SampleActivity : FragmentActivity() {
                                 Developer(h)
                             }
                         "reference-settings", "settings" -> Preferences(h, a) { finish() }
+                        "titles" -> Box {
+                            val density = Density(LocalDensity.current.density, fontScale = 1.3f)
+                            CompositionLocalProvider(LocalDensity provides density) {
+                                Column(Modifier.width(310.dp).padding(8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    fun post(title: String) = json("title" to title, "sender_user_id" to "ada", "created_at" to time)
+                                    val button = json("sign" to "Открыть", "url" to "https://example.invalid")
+                                    Bubble(h, a, post("Загрузка длинного файла завершена").put("buttons", JSONArray().put(button)), draft)
+                                    Bubble(h, a, post("A long title without any buttons underneath"), draft)
+                                }
+                            }
+                        }
                         "messages" ->
                             Column(
                                 Modifier.safeDrawingPadding().padding(12.dp).verticalScroll(rememberScrollState()),

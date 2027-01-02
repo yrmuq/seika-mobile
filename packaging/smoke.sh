@@ -63,7 +63,7 @@ for mode in yes no; do
     check_status_bar "system-login-$mode"
 done
 
-for screen in chats messages header dev settings; do
+for screen in chats messages titles header dev settings; do
     adb shell am start -S -W -n "$app/io.github.yrmuq.seika.SampleActivity" --es screen "$screen"
     sleep 5
     adb shell pidof "$app" || { adb logcat -d -b crash; exit 1; }
@@ -128,6 +128,18 @@ grep -q 'Weather' "$RUNNER_TEMP/chats.xml"
 grep -q 'Была в сети' "$RUNNER_TEMP/header.xml"
 grep -q 'Meeting notes.pdf' "$RUNNER_TEMP/messages.xml"
 grep -q 'Example.invalid' "$RUNNER_TEMP/messages.xml"
+python3 - "$RUNNER_TEMP/titles.xml" <<'TITLES'
+import re, sys, xml.etree.ElementTree as ET
+rows = [(n.get("text", ""), tuple(map(int, re.findall(r"\d+", n.get("bounds")))))
+        for n in ET.parse(sys.argv[1]).iter("node")]
+clocks = [box for text, box in rows if re.fullmatch(r"\d\d:\d\d", text)]
+assert any(text == "Открыть" for text, _ in rows)
+for title in ("Загрузка длинного файла завершена", "A long title without any buttons underneath"):
+    left, top, right, bottom = next(box for text, box in rows if text == title)
+    assert any(right <= x and abs(bottom - end) <= 1 and bottom - top > 2 * (end - y)
+               for x, y, _, end in clocks), (title, rows)
+    print("Wrapped title and bottom-aligned time:", title)
+TITLES
 python3 - "$RUNNER_TEMP/settings.xml" <<'PY' | xargs adb shell input tap
 import re, sys, xml.etree.ElementTree as ET
 item = next(node for node in ET.parse(sys.argv[1]).iter('node') if node.get('text') in ('Security', 'Безопасность'))
