@@ -273,7 +273,7 @@ internal fun ShareCard(h: Hub, a: Account, messageId: String, card: Obj) {
     Surface(
         Modifier.widthIn(min = 216.dp, max = 286.dp).padding(vertical = 4.dp),
         shape = RoundedCornerShape(14.dp),
-        color = scheme.tertiaryContainer,
+        color = attachmentBackground,
         contentColor = scheme.onTertiaryContainer,
         border = BorderStroke(1.dp, scheme.outlineVariant),
     ) {

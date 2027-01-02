@@ -156,7 +156,7 @@ fun VoicePlayer(h: Hub, a: Account, f: Obj, local: Boolean, save: () -> Unit) {
         val scheme = MaterialTheme.colorScheme
         val color = LocalContentColor.current
         val accent = scheme.onSoftAccent.readableOn(
-            if (local) scheme.surface else scheme.tertiaryContainer, color,
+            if (local) scheme.surface else attachmentBackground, color,
         )
         Row(
             Modifier.width((s.metric("wave_width") + if (local) 74 else 106).dp)
@@ -270,7 +270,7 @@ fun VoicePlayer(h: Hub, a: Account, f: Obj, local: Boolean, save: () -> Unit) {
         Surface(
             Modifier.padding(vertical = 3.dp),
             shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.tertiaryContainer,
+            color = attachmentBackground,
             contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
         ) {
             content()

@@ -311,7 +311,7 @@ private fun Banner(
     fullWidth: Boolean = false,
 ) {
     val open = LocalUriHandler.current
-    val bg = MaterialTheme.colorScheme.tertiaryContainer
+    val bg = attachmentBackground
     val fg = MaterialTheme.colorScheme.onTertiaryContainer
     Row(
         (if (compact) Modifier.fillMaxSize()
@@ -416,7 +416,7 @@ private fun CopyIconButton(text: String, modifier: Modifier = Modifier) {
             Modifier.size(16.dp),
             tint = if (copied)
                 MaterialTheme.colorScheme.callGreen.readableOn(
-                    MaterialTheme.colorScheme.tertiaryContainer,
+                    attachmentBackground,
                     LocalContentColor.current,
                 )
             else LocalContentColor.current,
@@ -429,7 +429,7 @@ fun Formatted(
     h: Hub,
     raw: String,
     allowSpoilers: Boolean = true,
-    background: Color = MaterialTheme.colorScheme.tertiaryContainer,
+    background: Color = attachmentBackground,
 ) {
     val parts = remember(raw, allowSpoilers) { splitRich(raw, allowSpoilers) }
     if (parts == null) {
@@ -453,7 +453,7 @@ fun Formatted(
                             .clip(RoundedCornerShape(13.dp))
                             .clickable { expanded = !expanded },
                         shape = RoundedCornerShape(13.dp),
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        color = attachmentBackground,
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     ) {
                         Column(
@@ -477,7 +477,7 @@ fun Formatted(
                     LaunchedEffect(revealed) {
                         if (!revealed) scrollState.scrollTo(0)
                     }
-                    val attachBg = MaterialTheme.colorScheme.tertiaryContainer
+                    val attachBg = attachmentBackground
                     val shown = if (revealed) part.body else maskBoxText(part.body)
                     val boxTextStyle =
                         LocalTextStyle.current.copy(
@@ -585,7 +585,7 @@ fun Formatted(
                     Surface(
                         Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(13.dp),
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        color = attachmentBackground,
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     ) {
                         Box(Modifier.fillMaxWidth()) {
@@ -616,7 +616,7 @@ fun Formatted(
 @Composable
 private fun FormattedBlock(h: Hub, raw: String, background: Color) {
     val tone = LocalContentColor.current
-    val attachBg = MaterialTheme.colorScheme.tertiaryContainer
+    val attachBg = attachmentBackground
     val attachFg = MaterialTheme.colorScheme.onTertiaryContainer
     val accent = MaterialTheme.colorScheme.onSoftAccent
     val linkColor = accent.readableOn(background, tone)

@@ -19,6 +19,7 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -36,6 +37,20 @@ internal fun Settings.bubbleColor(mine: Boolean, scheme: ColorScheme): Color {
     if (manual != null) return Color(manual)
     if (mine && this["accent"].toIntOrNull() != null) return scheme.secondary
     return scheme.defaultBubble(mine)
+}
+
+internal val LocalAttachmentBackground = compositionLocalOf { Color.Unspecified }
+
+internal val attachmentBackground: Color
+    @Composable get() {
+        val color = LocalAttachmentBackground.current
+        return if (color == Color.Unspecified) MaterialTheme.colorScheme.tertiaryContainer else color
+    }
+
+internal fun ColorScheme.messageAttachment(mine: Boolean, bubble: Color, manual: Boolean): Color {
+    if (mine || manual) return tertiaryContainer
+    // Tint the reply itself so the card keeps its hue in both light and dark palettes.
+    return onTertiaryContainer.copy(alpha = .15f).compositeOver(bubble)
 }
 
 internal fun customTheme(s: Settings, base: ColorScheme): ColorScheme {

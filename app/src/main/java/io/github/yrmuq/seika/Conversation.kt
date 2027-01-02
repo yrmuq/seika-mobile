@@ -1132,8 +1132,11 @@ internal fun Bubble(
     val sender = if (mine) a.user else authors.sender(m)
     val author = if (mine) t("You") else authors.name(m, sender)
     val background = s.bubbleColor(mine, scheme)
+    val customColors = !s.appearance.fixed && !s.flag("material")
+    val manualAttachment = !mine && customColors &&
+        (s["attachment"].isNotBlank() || s["incoming"].isNotBlank())
     val standardSent = s.appearance.fixed ||
-        (!s.flag("material") && s["outgoing"].isBlank() && s["accent"].isBlank())
+        (customColors && s["outgoing"].isBlank() && s["accent"].isBlank())
     val preferredInk = if (mine && standardSent) scheme.onSecondary else scheme.onBackground
     val foreground = preferredInk.readableOn(background, background.ink())
     val stampColor = foreground.copy(alpha = .76f).readableOn(background, foreground)
@@ -1215,13 +1218,16 @@ internal fun Bubble(
                                     fontWeight = FontWeight.SemiBold, lineHeight = 1.25.em)
                         }
                     }
-                    CompositionLocalProvider(LocalContentColor provides foreground) {
+                    CompositionLocalProvider(
+                        LocalContentColor provides foreground,
+                        LocalAttachmentBackground provides scheme.messageAttachment(mine, background, manualAttachment),
+                    ) {
                         Column {
                             m.optJSONObject("quote")?.let {
                                 Surface(
                                     Modifier.fillMaxWidth().padding(bottom = 6.dp),
                                     shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    color = attachmentBackground,
                                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                                 ) {
                                     Row(
@@ -1232,7 +1238,7 @@ internal fun Bubble(
                                             Modifier.width(3.dp)
                                                 .fillMaxHeight()
                                                 .clip(RoundedCornerShape(2.dp))
-                                                .background(scheme.primary.readableOn(scheme.tertiaryContainer, scheme.onTertiaryContainer))
+                                                .background(scheme.primary.readableOn(attachmentBackground, scheme.onTertiaryContainer))
                                         )
                                         Column {
                                             Text(
@@ -1248,7 +1254,7 @@ internal fun Bubble(
                                                 overflow = TextOverflow.Ellipsis,
                                                 fontSize = s.metric("preview").sp,
                                                 color = scheme.onTertiaryContainer.copy(alpha = .85f)
-                                                    .readableOn(scheme.tertiaryContainer, scheme.onTertiaryContainer),
+                                                    .readableOn(attachmentBackground, scheme.onTertiaryContainer),
                                             )
                                         }
                                     }
@@ -1355,7 +1361,7 @@ internal fun Bubble(
             if (hasButtons) {
                 val btnColors =
                     ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        containerColor = scheme.tertiaryContainer,
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     )
                 val fontSize = s.metric("bot_button").sp
@@ -1544,7 +1550,7 @@ fun Media(h: Hub, a: Account, f: Obj, local: Boolean) {
                     Text(
                         size, fontSize = s.metric("bytes").sp, lineHeight = 1.3.em,
                         color = foreground.copy(alpha = .85f)
-                            .readableOn(MaterialTheme.colorScheme.tertiaryContainer, foreground),
+                            .readableOn(attachmentBackground, foreground),
                     )
                 }
                 if (!local) Tool(LineIcons.ArrowDownToLine, "Save", foreground) { save.launch(name) }
@@ -1555,7 +1561,7 @@ fun Media(h: Hub, a: Account, f: Obj, local: Boolean) {
             Surface(
                 Modifier.padding(vertical = 3.dp),
                 shape = RoundedCornerShape(15.dp),
-                color = MaterialTheme.colorScheme.tertiaryContainer,
+                color = attachmentBackground,
                 contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
             ) {
                 fileRow()
