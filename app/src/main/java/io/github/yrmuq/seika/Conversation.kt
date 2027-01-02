@@ -1262,13 +1262,13 @@ internal fun Bubble(
                             }
                             if (titleOnly) {
                                 Row(
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    verticalAlignment = Alignment.Bottom,
                                     horizontalArrangement = Arrangement.spacedBy(9.dp),
                                 ) {
                                     Text(
-                                        title.replace('\n', ' ').replace('\r', ' '),
-                                        Modifier.weight(1f, fill = false), maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold,
+                                        title,
+                                        Modifier.weight(1f, fill = hasButtons),
+                                        fontWeight = FontWeight.SemiBold,
                                         fontSize = s.metric("message").sp,
                                     )
                                     stamp()
