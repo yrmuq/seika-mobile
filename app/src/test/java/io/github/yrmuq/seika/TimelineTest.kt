@@ -1,6 +1,7 @@
 package io.github.yrmuq.seika
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import java.time.LocalDate
 import java.time.ZoneOffset
 import org.json.JSONArray
@@ -79,6 +80,27 @@ class TimelineTest {
                 assertEquals(scheme.surfaceContainerHigh, scheme.defaultBubble(false))
                 assertEquals(scheme.secondary, scheme.defaultBubble(true))
             }
+        }
+    }
+
+    @Test
+    fun attachmentsSeparateFromRepliesAndKeepSentAndManualColors() {
+        fun contrast(a: Color, b: Color): Float {
+            val x = a.luminance() + .05f
+            val y = b.luminance() + .05f
+            return maxOf(x, y) / minOf(x, y)
+        }
+
+        for (dark in listOf(false, true)) for (choice in Appearance.entries) {
+            val scheme = choice.palette(dark)
+            val reply = scheme.defaultBubble(false)
+            val card = scheme.messageAttachment(false, reply, manual = false)
+            assertTrue("$choice reply", contrast(card, reply) >= 1.25f)
+            assertEquals("$choice direction", reply.ink() == Color.Black, card.luminance() < reply.luminance())
+            assertTrue("$choice text", contrast(card, scheme.onTertiaryContainer) >= 4.5f)
+            val sent = scheme.defaultBubble(true)
+            assertEquals(scheme.tertiaryContainer, scheme.messageAttachment(true, sent, manual = false))
+            assertEquals(scheme.tertiaryContainer, scheme.messageAttachment(false, reply, manual = true))
         }
     }
 
